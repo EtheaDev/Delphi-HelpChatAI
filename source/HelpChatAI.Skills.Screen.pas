@@ -40,7 +40,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.JSON, System.Generics.Collections,
-  Data.DB,
+  System.TypInfo, Data.DB,
   HelpChatAI.Messages, HelpChatAI.Actions, HelpChatAI.Skills;
 
 type
@@ -234,6 +234,21 @@ procedure HelpChatFillLookupChoices(const AField: THelpChatDataField);
 function HelpChatEnterEditing(const ADataSet: TDataSet; const AAutoEdit: Boolean;
   const AMode: THelpChatFillMode): string;
 
+{ Published properties, read by name }
+
+/// <summary>True when AObject has a published property of that name and of one
+/// of those kinds. False for a nil object.</summary>
+function HelpChatHasProp(const AObject: TObject; const AName: string; const AKinds: TTypeKinds): Boolean;
+/// <summary>The object a published property holds; nil when there is no such
+/// property or the object is nil.</summary>
+function HelpChatPropObject(const AObject: TObject; const AName: string): TObject;
+/// <summary>The text of a published string property; empty when there is none
+/// or the object is nil.</summary>
+function HelpChatPropString(const AObject: TObject; const AName: string): string;
+/// <summary>The ordinal value of a published integer or enumerated property (a
+/// Boolean is 0 or 1); ADefault when there is none or the object is nil.</summary>
+function HelpChatPropOrdinal(const AObject: TObject; const AName: string; const ADefault: Integer = 0): Integer;
+
 { LiveBindings, read by the names of their classes: no binding unit is
   needed, and the VCL and FireMonkey share the same links
   (Data.Bind.Components, Data.Bind.Grid). }
@@ -329,7 +344,7 @@ var
 implementation
 
 uses
-  System.StrUtils, System.Math, System.Variants, System.TypInfo, System.Rtti;
+  System.StrUtils, System.Math, System.Variants, System.Rtti;
 
 const
   MSG_NO_FORM = 'No form is active: the user is not working on any screen of the application.';
@@ -514,7 +529,9 @@ begin
       begin
         if (AKind = hfkText) and (AMaxLength > 0) and (LText.Length > AMaxLength) then
           Exit(Format('too long: %d characters, the maximum is %d', [LText.Length, AMaxLength]));
-        AField.AsString := IfThen(AKind = hfkMemo, AText, LText);
+        // The model separates the lines with \n (JSON): a memo gets the
+        // line break of the platform.
+        AField.AsString := IfThen(AKind = hfkMemo, AdjustLineBreaks(AText), LText);
       end;
     hfkInteger:
       if TryStrToInt64(LText, LInteger) then
@@ -1945,6 +1962,43 @@ begin
         LScreen.Free;
       end;
     end, False);
+end;
+
+{ Published properties, read by name }
+
+function HelpChatHasProp(const AObject: TObject; const AName: string; const AKinds: TTypeKinds): Boolean;
+var
+  LInfo: PPropInfo;
+begin
+  Result := False;
+  if AObject = nil then
+    Exit;
+  LInfo := GetPropInfo(AObject, AName);
+  Result := Assigned(LInfo) and (LInfo^.PropType^^.Kind in AKinds);
+end;
+
+function HelpChatPropObject(const AObject: TObject; const AName: string): TObject;
+begin
+  if HelpChatHasProp(AObject, AName, [tkClass]) then
+    Result := GetObjectProp(AObject, AName)
+  else
+    Result := nil;
+end;
+
+function HelpChatPropString(const AObject: TObject; const AName: string): string;
+begin
+  if HelpChatHasProp(AObject, AName, [tkString, tkLString, tkWString, tkUString]) then
+    Result := GetStrProp(AObject, AName)
+  else
+    Result := '';
+end;
+
+function HelpChatPropOrdinal(const AObject: TObject; const AName: string; const ADefault: Integer): Integer;
+begin
+  if HelpChatHasProp(AObject, AName, [tkInteger, tkEnumeration]) then
+    Result := GetOrdProp(AObject, AName)
+  else
+    Result := ADefault;
 end;
 
 { LiveBindings }

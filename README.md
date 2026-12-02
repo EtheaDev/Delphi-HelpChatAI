@@ -25,6 +25,12 @@ help system, so the `HelpKeyword` you already wrote keeps working.
 | ![TVclHelpChatAI](./Images/delphi-helpchat_64.png) | **TVclHelpChatAI** is the VCL component: drop it on the main form - or on any form that deserves an expert of its own - set `Active`, and you have the bubble, F1 contextual help and the chat panel (a WebView2 `TEdgeBrowser`), either in its own tool window or embedded in a container of yours. Colours follow the active VCL style. Available from Delphi 10.4 to Delphi 13 |
 | ![TFmxHelpChatAI](./Images/AIAssistant_Female_64.png) | **TFmxHelpChatAI** is the FireMonkey twin (Delphi 12+): same settings, same engine, the chat in a `TWebBrowser`. F1 through the host form's `OnKeyDown`, light/dark theme instead of VCL styles. Available only from Delphi 12 to Delphi 13 |
 
+## Preview
+
+![HelpChatAI in the CRM demo](./Images/CRM_Demo_HelpChatAI.gif)
+
+*The CRM demo with HelpChatAI: the assistant answers from the manual of the application, knows the screen the user is on, and fills a form through its actions.*
+
 ## Documentation
 
 The [Project Site](https://ethea.it/docs/helpchatai/) has **thirty-seven pages of documentation**,
@@ -290,6 +296,13 @@ Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue
 ```
 
 ## Release Notes ##
+
+2 Dec 2026: ver. 2.4.0
+- VCL skills, `commands`: the buttons and the navigators of a third-party library are taught with `RegisterHelpChatVclCommandAdapter` (`THelpChatVclCommandAdapter`), as fields already were. A navigator says what each button does (`THelpChatNavigateKind`) and gets the rules of a `TDBNavigator`: nothing that moves, inserts or reloads while a record is being edited, and a post is a save. An application that registers nothing lists the buttons it listed before
+- VCL skills, `records`: `HelpChatVclSkills.OnDescribeList` corrects or hides each list of records before the model hears of it - the caption, and the fields `find_record` searches for a grid that is not a `TDBGrid`
+- VCL skills, `forms`: `THelpChatVclDataAwareAdapter` is public, to be inherited by the adapter of a third-party data-aware control; `HelpChatPropObject`, `HelpChatPropString`, `HelpChatPropOrdinal` and `HelpChatHasProp` read a published property by name; the `Items` of a control with a published `MapList` set are read as "text shown, tab, value stored"
+- Index builder: a table of contents may be a table with the menu path in the first cell ("Tables › Base tables › Ports") and the link in another one - the path becomes the title and the keywords of the page, and a page reached from several menu items gathers them all. A link whose target is percent-encoded (`Base%20tables/ports.md`) now matches its page, in a list too: such pages used to be reported "not referenced". The index of a manual whose table of contents already worked is unchanged
+- Skills: `fill_form` keeps the lines of a memo (the model separates them with a line feed, a VCL memo wants CR LF)
 
 24 Nov 2026: ver. 2.3.0
 - `Settings.SearchRanking`: what the search of the manual adds to the counting of the words - phrases and titles written whole, exact words over their stems, distinct titles first, a long screen hint that cannot drown the question (on by default), the page of the screen always first (`pinHintPage`, off) (#10)

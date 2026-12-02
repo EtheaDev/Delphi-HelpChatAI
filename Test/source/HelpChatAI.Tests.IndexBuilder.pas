@@ -19,6 +19,13 @@ type
     [Test] procedure Summary_FirstMeaningfulParagraph_Cut;
     [Test] procedure Toc_Hierarchy_And_Breadcrumbs;
     [Test] procedure Toc_TableRows;
+    [Test] procedure Toc_EncodedTarget_KeptUnderDecodedAndRawKeys;
+    [Test] procedure Toc_PathTable_TitleAndBreadcrumb;
+    [Test] procedure Toc_PathTable_SamePageGathersKeywords;
+    [Test] procedure Toc_TableRow_OnlyFirstLinkCounts;
+    [Test] procedure Toc_PathSegment_SlashIsNotASeparator;
+    [Test] procedure Toc_PathRowThenListItem_KeepsPathAsKeywords;
+    [Test] procedure Build_PathTable_EncodedSubFolder;
     [Test] procedure Build_RealHelp_Pages;
     [Test] procedure Build_RealHelp_TitlesKeywordsUrls;
     [Test] procedure Build_Encodings_AreDecoded;
@@ -220,6 +227,173 @@ begin
     Assert.AreEqual('Lead detail', LEntry.Title);
   finally
     LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_EncodedTarget_KeptUnderDecodedAndRawKeys;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc(
+    '- [Ports](Base%20tables/Ports.md)'#10 +
+    '- [Plus](a+b.md)');
+  try
+    Assert.AreEqual(3, Integer(LToc.Count));
+    Assert.IsTrue(LToc.TryGetValue('base tables/ports.md', LEntry), 'decoded key');
+    Assert.AreEqual('Ports', LEntry.Title);
+    Assert.IsTrue(LToc.TryGetValue('base%20tables/ports.md', LEntry), 'raw key');
+    Assert.AreEqual('Ports', LEntry.Title);
+    Assert.IsTrue(LToc.TryGetValue('a+b.md', LEntry), 'a plus stays a plus');
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_PathTable_TitleAndBreadcrumb;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc(
+    '| Menu | File |'#10 +
+    '| - | - |'#10 +
+    '| Tabelle ' + #$203A + ' Tabelle di Base ' + #$203A + ' Tabella Porti | [tabella_porti_help](Tabelle%20di%20base/tabella_porti_help.md) |'#10 +
+    '| Utility > Backup | [x](backup.md) |');
+  try
+    Assert.AreEqual(3, Integer(LToc.Count), 'two pages, one of them under two keys');
+    Assert.IsTrue(LToc.TryGetValue('tabelle di base/tabella_porti_help.md', LEntry));
+    Assert.AreEqual('Tabella Porti', LEntry.Title, 'link text ignored');
+    Assert.AreEqual(2, Integer(Length(LEntry.Breadcrumb)));
+    Assert.AreEqual('Tabelle', LEntry.Breadcrumb[0]);
+    Assert.AreEqual('Tabelle di Base', LEntry.Breadcrumb[1]);
+    Assert.AreEqual(0, Integer(Length(LEntry.Keywords)));
+    Assert.IsTrue(LToc.TryGetValue('backup.md', LEntry));
+    Assert.AreEqual('Backup', LEntry.Title);
+    Assert.AreEqual(1, Integer(Length(LEntry.Breadcrumb)));
+    Assert.AreEqual('Utility', LEntry.Breadcrumb[0]);
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_PathTable_SamePageGathersKeywords;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc(
+    '| A ' + #$203A + ' B ' + #$203A + ' Ports | [p](ports.md) |'#10 +
+    '| Tools ' + #$203A + ' Ports | [p](ports.md) |'#10 +
+    '| a ' + #$203A + ' Harbours | [p](ports.md) |'#10 +
+    '| TOOLS ' + #$203A + ' ports | [p](ports.md) |');
+  try
+    Assert.AreEqual(1, Integer(LToc.Count));
+    Assert.IsTrue(LToc.TryGetValue('ports.md', LEntry));
+    Assert.AreEqual('Ports', LEntry.Title, 'the first row decides');
+    Assert.AreEqual(2, Integer(Length(LEntry.Breadcrumb)));
+    // Ports, Tools, Harbours, a; the fourth row adds nothing (case-insensitive).
+    Assert.AreEqual(4, Integer(Length(LEntry.Keywords)));
+    Assert.AreEqual('Ports', LEntry.Keywords[0]);
+    Assert.AreEqual('Tools', LEntry.Keywords[1]);
+    Assert.AreEqual('Harbours', LEntry.Keywords[2]);
+    Assert.AreEqual('a', LEntry.Keywords[3]);
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_TableRow_OnlyFirstLinkCounts;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc(
+    '| [Home](Home.md) | see also [FAQ](FAQ.md) |'#10 +
+    '| Some text | [Ext](https://ethea.it/x.md) and [Mine](mine.md) |');
+  try
+    Assert.AreEqual(2, Integer(LToc.Count));
+    Assert.IsTrue(LToc.TryGetValue('home.md', LEntry));
+    Assert.AreEqual('Home', LEntry.Title);
+    Assert.IsFalse(LToc.ContainsKey('faq.md'));
+    Assert.IsTrue(LToc.TryGetValue('mine.md', LEntry), 'an external link is not the first');
+    Assert.AreEqual('Some text', LEntry.Title);
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_PathSegment_SlashIsNotASeparator;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc('| File ' + #$203A + ' Import/Export | [x](ie.md) |');
+  try
+    Assert.IsTrue(LToc.TryGetValue('ie.md', LEntry));
+    Assert.AreEqual('Import/Export', LEntry.Title);
+    Assert.AreEqual(1, Integer(Length(LEntry.Breadcrumb)));
+    Assert.AreEqual('File', LEntry.Breadcrumb[0]);
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Toc_PathRowThenListItem_KeepsPathAsKeywords;
+var
+  LToc: TDictionary<string, THelpChatTocEntry>;
+  LEntry: THelpChatTocEntry;
+begin
+  LToc := THelpChatIndexBuilder.ParseToc(
+    '| Tables ' + #$203A + ' Ports | [p](ports.md) |'#10 +
+    '[Section](s.md)'#10 +
+    '- [Harbour list](ports.md)');
+  try
+    Assert.IsTrue(LToc.TryGetValue('ports.md', LEntry));
+    Assert.AreEqual('Harbour list', LEntry.Title);
+    Assert.AreEqual(1, Integer(Length(LEntry.Breadcrumb)));
+    Assert.AreEqual('Section', LEntry.Breadcrumb[0]);
+    Assert.AreEqual(2, Integer(Length(LEntry.Keywords)));
+    Assert.AreEqual('Ports', LEntry.Keywords[0]);
+    Assert.AreEqual('Tables', LEntry.Keywords[1]);
+  finally
+    LToc.Free;
+  end;
+end;
+
+procedure TIndexBuilderTests.Build_PathTable_EncodedSubFolder;
+var
+  LBuilder: THelpChatIndexBuilder;
+  LOptions: THelpChatIndexBuilderOptions;
+  LPages: TArray<THelpChatIndexPage>;
+  LPage: THelpChatIndexPage;
+  LRoot, LWarning: string;
+begin
+  LRoot := TPath.Combine(TPath.GetTempPath, 'hcidx-' + TGUID.NewGuid.ToString.Replace('{', '').Replace('}', ''));
+  TDirectory.CreateDirectory(TPath.Combine(LRoot, 'Base tables'));
+  LBuilder := THelpChatIndexBuilder.Create;
+  try
+    TFile.WriteAllText(TPath.Combine(LRoot, 'Index.md'),
+      '| Menu | File |'#13#10'| - | - |'#13#10 +
+      '| Tables ' + #$203A + ' Base tables ' + #$203A + ' Ports | [ports_help](Base%20tables/ports_help.md) |'#13#10,
+      TEncoding.UTF8);
+    TFile.WriteAllText(TPath.Combine(LRoot, 'Base tables\ports_help.md'),
+      '# Harbours'#13#10#13#10'The table of the harbours of the company, with their codes.'#13#10,
+      TEncoding.UTF8);
+    LOptions := THelpChatIndexBuilderOptions.Default;
+    LOptions.SourceFolder := LRoot;
+    LPages := LBuilder.Build(LOptions);
+    Assert.AreEqual(1, Integer(Length(LPages)));
+    LPage := LPages[0];
+    for LWarning in LBuilder.Warnings do
+      Assert.DoesNotContain(LWarning, 'not referenced');
+    Assert.AreEqual('Harbours', LPage.Title);
+    Assert.Contains<string>(LPage.Keywords, 'Ports');
+    Assert.Contains<string>(LPage.Keywords, 'Tables');
+    Assert.Contains<string>(LPage.Keywords, 'Base tables');
+  finally
+    LBuilder.Free;
+    TDirectory.Delete(LRoot, True);
   end;
 end;
 

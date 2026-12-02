@@ -144,6 +144,9 @@ help system, so the <code>HelpKeyword</code> you already wrote keeps working.</p
 </tr>
 </tbody>
 </table>
+<h2 id="preview">Preview</h2>
+<p><img src="./Images/CRM_Demo_HelpChatAI.gif" alt="HelpChatAI in the CRM demo" /></p>
+<p><em>The CRM demo with HelpChatAI: the assistant answers from the manual of the application, knows the screen the user is on, and fills a form through its actions.</em></p>
 <h2 id="documentation">Documentation</h2>
 <p>The <a href="https://ethea.it/docs/helpchatai/">Project Site</a> has <strong>thirty-seven pages of documentation</strong>,
 from an empty form to a working chat in the <a href="https://ethea.it/docs/helpchatai/Quick-Start">Quick Start</a>
@@ -478,6 +481,14 @@ document - the last two of which write a real PDF with the WebView2 runtime of t
 and skip themselves where there is none.</p>
 <pre style="background-color:#FFFFFF;color:#000000;"><code>Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue</code></pre>
 <h2 id="release-notes">Release Notes</h2>
+<p>2 Dec 2026: ver. 2.4.0</p>
+<ul>
+<li>VCL skills, <code>commands</code>: the buttons and the navigators of a third-party library are taught with <code>RegisterHelpChatVclCommandAdapter</code> (<code>THelpChatVclCommandAdapter</code>), as fields already were. A navigator says what each button does (<code>THelpChatNavigateKind</code>) and gets the rules of a <code>TDBNavigator</code>: nothing that moves, inserts or reloads while a record is being edited, and a post is a save. An application that registers nothing lists the buttons it listed before</li>
+<li>VCL skills, <code>records</code>: <code>HelpChatVclSkills.OnDescribeList</code> corrects or hides each list of records before the model hears of it - the caption, and the fields <code>find_record</code> searches for a grid that is not a <code>TDBGrid</code></li>
+<li>VCL skills, <code>forms</code>: <code>THelpChatVclDataAwareAdapter</code> is public, to be inherited by the adapter of a third-party data-aware control; <code>HelpChatPropObject</code>, <code>HelpChatPropString</code>, <code>HelpChatPropOrdinal</code> and <code>HelpChatHasProp</code> read a published property by name; the <code>Items</code> of a control with a published <code>MapList</code> set are read as “text shown, tab, value stored”</li>
+<li>Index builder: a table of contents may be a table with the menu path in the first cell (“Tables › Base tables › Ports”) and the link in another one - the path becomes the title and the keywords of the page, and a page reached from several menu items gathers them all. A link whose target is percent-encoded (<code>Base%20tables/ports.md</code>) now matches its page, in a list too: such pages used to be reported “not referenced”. The index of a manual whose table of contents already worked is unchanged</li>
+<li>Skills: <code>fill_form</code> keeps the lines of a memo (the model separates them with a line feed, a VCL memo wants CR LF)</li>
+</ul>
 <p>24 Nov 2026: ver. 2.3.0</p>
 <ul>
 <li><code>Settings.SearchRanking</code>: what the search of the manual adds to the counting of the words - phrases and titles written whole, exact words over their stems, distinct titles first, a long screen hint that cannot drown the question (on by default), the page of the screen always first (<code>pinHintPage</code>, off) (#10)</li>

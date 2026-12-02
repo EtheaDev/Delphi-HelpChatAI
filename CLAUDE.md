@@ -1362,6 +1362,40 @@ the edit on every version, not on the one that happens to be open.
   (read through RTTI); `TArray.Contains` is not in 10.4. And in tests: naming a `TEdit` gives
   it its name as text; `TryISO8601ToDate` with `AReturnUTC = False` shifts a time without
   offset.
+- **The VCL screen skills learn a third-party control from the application, never by guessing.**
+  (2.4, from the integration in an InfoPower/FirstClass application:
+  `InternalDocs/Skills-ThirdParty-Controls.md`) Three extension points in
+  `Vcl.HelpChatAI.Skills`, all additive - an application that registers nothing lists what it
+  listed before, and the tests of before pass untouched. **Commands**:
+  `THelpChatVclCommandAdapter` + `RegisterHelpChatVclCommandAdapter` (last registered asked
+  first, like the field adapters); the buttons, the `TDBNavigator` and the bind navigator are
+  three internal adapters. A navigator answers `NavigatorButtons` with a
+  `THelpChatNavigateKind` per button, and the rules stay in the collector, written on the
+  kind: in edit no `hnkMove`/`hnkInsert`/`hnkRefresh` (before `OnCommand`, which cannot bring
+  them back), `hnkPost`/`hnkApplyUpdates` are `IsSave` (which `OnCommand` still may accept),
+  a navigator is never recursed into (`IsNavigator`, so its buttons are not loose buttons
+  too), the action rules apply to every adapter's buttons. `THelpChatVclCommand.NavigatorButton`
+  keeps its meaning - handlers of `OnCommand` read it. No adapter accepts "anything with a
+  caption": an existing application must not see new buttons. **Lists**: `OnDescribeList`
+  fires per control before the merge by data set (so a grid whose handler fills
+  `SearchFields` beats the navigator), and with `AControl = nil` for the record of a form;
+  what comes back is validated (nil `DataSet`, fields of another data set), and a refused
+  data set does not return as the record of the form. **Fields**:
+  `THelpChatVclDataAwareAdapter` is public to be inherited (narrow `Accepts`, or it takes
+  every data-aware control), the RTTI helpers are `HelpChatPropObject/String/Ordinal/HasProp`
+  in `HelpChatAI.Skills.Screen`, and `Items` are split at the tab into text and value **only
+  with a published `MapList` True** - a standard `TDBComboBox` stores the whole item.
+  FireMonkey has none of the three yet.
+- **A table of contents may be a table of menu paths.** (same request) `ParseToc` decodes the
+  target of a link (`HelpChatDecodeUrlPath`; the entry is kept under the raw key too, for a
+  file really named with `%20`) and, in a table row whose first cell holds no link, takes the
+  first `.md` link of the row and reads the first cell as a path, split on `›` and `>` only
+  (never `/`: "Import/Export"): title the last segment, breadcrumb the others, the link text
+  ignored. `THelpChatTocEntry.Keywords` gathers the paths of the later rows of the same page;
+  **only path rows accumulate** - a list that names a page twice is still "the last wins",
+  so every index of before is byte for byte the same (the CRM demo's was compared).
+  `SummarySkipPrefixes` was asked for and postponed: as a builder option only, the index
+  built from the component would differ from the one built by the application.
 - **With a remote engine the declaration and the call travel, the handler never does.**
   (2.1) `THelpChatActionRelay` (`HelpChatAI.Actions`) is the `IHelpChatActionInvoker` of a
   session of the server: `SetTools` takes the `ToolsJson` of the client's broker

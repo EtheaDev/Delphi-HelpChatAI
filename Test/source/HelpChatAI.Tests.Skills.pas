@@ -86,6 +86,8 @@ type
     [Test] procedure Describe_SaysTypesFlagsValuesAndPages;
     [Test] procedure Fill_PlainControls_AndCancelPutsThemBack;
     [Test] procedure Fill_ReportsWhatItCouldNotDo;
+    [Test] procedure Fill_Memo_KeepsTheLines;
+    [Test] procedure DataAware_FillMemo_KeepsTheLines;
     [Test] procedure DataAware_Describe_ReadsTheField;
     [Test] procedure DataAware_APasswordEdit_IsNeverRead;
     [Test] procedure Lookup_BeingEdited_IsNeitherPostedNorCancelled;
@@ -96,16 +98,31 @@ type
     [Test] procedure Records_FindRecord_NeitherSearchesNorReportsAPassword;
     [Test] procedure Commands_LeaveOutTheSaves_AndPress;
     [Test] procedure Commands_WhileEditing_LeaveOutWhatMovesTheRecord;
+    [Test] procedure Commands_TheDBNavigator_IsPressedThroughItsNavigateBtn;
+    [Test] procedure CommandAdapter_ThirdPartyButtons_ListedAndPressedOnlyOnceRegistered;
+    [Test] procedure CommandAdapter_APublishedModalResultOK_IsASave;
+    [Test] procedure CommandAdapter_ThirdPartyNavigator_KeepsTheRulesOfANavigator;
+    [Test] procedure CommandAdapter_TheOneRegisteredLast_IsAskedFirst;
+    [Test] procedure ListEvent_ThirdPartyGrid_CaptionAndSearchFieldsAreCorrected;
+    [Test] procedure ListEvent_TheGridsSearchFieldsBeatTheNavigator_InEitherOrder;
+    [Test] procedure ListEvent_ARefusedDataSet_IsNotReAddedAsTheRecordOfTheForm;
+    [Test] procedure ListEvent_RefusingTheNavigator_IsNotRefusingTheGrid;
+    [Test] procedure ListEvent_TheRecordOfAForm_IsOfferedWithNoControl;
+    [Test] procedure ListEvent_WhatComesBack_IsChecked;
     [Test] procedure Pages_ShowANestedPage;
+    [Test] procedure DataAware_MapList_SplitsTextAndValue;
+    [Test] procedure DataAware_Adapter_CanBeInherited;
+    [Test] procedure PropHelpers_ReadPublishedProperties;
   end;
 
 implementation
 
 uses
   System.SysUtils, System.JSON, System.Generics.Collections, System.DateUtils,
-  FireDAC.Comp.DataSet, FireDAC.Stan.Intf,
-  HelpChatAI.Actions, HelpChatAI.Skills, HelpChatAI.Settings, HelpChatAI.Diagnostics,
+  System.TypInfo, FireDAC.Comp.DataSet, FireDAC.Stan.Intf,
+  HelpChatAI.Actions, HelpChatAI.Skills, HelpChatAI.Skills.Screen, HelpChatAI.Settings, HelpChatAI.Diagnostics,
   HelpChatAI.Messages,
+  Vcl.Buttons,
   Vcl.HelpChatAI.Skills;
 
 { TSkillRegistryTests }
@@ -383,6 +400,7 @@ begin
   FreeAndNil(FSource);
   FreeAndNil(FRegionSource);
   HelpChatVclSkills.HideFieldValues := False;
+  HelpChatVclSkills.OnDescribeList := nil;
 end;
 
 procedure TVclSkillTests.CalcClick(Sender: TObject);
@@ -744,6 +762,65 @@ begin
   end;
 end;
 
+procedure TVclSkillTests.Fill_Memo_KeepsTheLines;
+var
+  LValues: TJSONObject;
+  LResult: string;
+begin
+  // A model sends the lines of a text separated by \n alone (JSON), and a
+  // VCL memo breaks a line only at CR LF: they used to end up on one line.
+  BuildPlainForm;
+  FPrivate.WordWrap := False;
+  HelpChatVclShowPage(FForm, 'Private');
+  LValues := TJSONObject.ParseJSONValue(
+    '{"memPrivate": "line 1\nline 2\nline 3"}') as TJSONObject;
+  try
+    LResult := HelpChatVclFillForm(FForm, LValues, hfmCurrent, False);
+    Assert.Contains(LResult, '1 field(s) set, 0 not set');
+    Assert.AreEqual(3, FPrivate.Lines.Count, FPrivate.Text);
+    Assert.AreEqual('line 2', FPrivate.Lines[1]);
+  finally
+    LValues.Free;
+  end;
+end;
+
+procedure TVclSkillTests.DataAware_FillMemo_KeepsTheLines;
+var
+  LMemo: TDBMemo;
+  LValues: TJSONObject;
+  LResult: string;
+begin
+  FTable := TFDMemTable.Create(nil);
+  FTable.FieldDefs.Add('Notes', ftMemo);
+  FTable.CreateDataSet;
+  FTable.AppendRecord(['']);
+  FSource := TDataSource.Create(nil);
+  FSource.DataSet := FTable;
+  FForm := TForm.CreateNew(nil);
+  FForm.Position := poDesigned;
+  FForm.SetBounds(-3000, 100, 400, 300);
+  LMemo := TDBMemo.Create(FForm);
+  LMemo.Name := 'memNotes';
+  LMemo.Parent := FForm;
+  LMemo.SetBounds(10, 10, 300, 100);
+  LMemo.WordWrap := False;
+  LMemo.DataSource := FSource;
+  LMemo.DataField := 'Notes';
+  FForm.Show;
+  LValues := TJSONObject.ParseJSONValue(
+    '{"memNotes": "line 1\nline 2\nline 3"}') as TJSONObject;
+  try
+    LResult := HelpChatVclFillForm(FForm, LValues, hfmEdit, False);
+    Assert.Contains(LResult, '1 field(s) set, 0 not set');
+    Assert.AreEqual('line 1' + sLineBreak + 'line 2' + sLineBreak + 'line 3',
+      FTable.FieldByName('Notes').AsString, 'the line break of the platform');
+    Assert.AreEqual(3, LMemo.Lines.Count, LMemo.Text);
+    FTable.Cancel;
+  finally
+    LValues.Free;
+  end;
+end;
+
 procedure TVclSkillTests.DataAware_APasswordEdit_IsNeverRead;
 var
   LEdit: TDBEdit;
@@ -971,6 +1048,623 @@ begin
     end, Exception);
 end;
 
+{ third-party commands }
+
+type
+  // A button of somebody else's that is a TWinControl and no TCustomButton
+  // (TfcShapeBtn), with a published ModalResult (TfcCustomBitBtn).
+  TFakeShapeButton = class(TCustomControl)
+  private
+    FModalResult: TModalResult;
+  published
+    property Caption;
+    property OnClick;
+    property ModalResult: TModalResult read FModalResult write FModalResult default mrNone;
+  end;
+
+  // A graphic button that is no TSpeedButton (TwwNavButton).
+  TFakeGraphicButton = class(TGraphicControl)
+  public
+    ButtonName: string;
+    Kind: THelpChatNavigateKind;
+  published
+    property Caption;
+    property OnClick;
+  end;
+
+  // A navigator that is no TDBNavigator (TwwDBNavigator): its buttons are
+  // graphic children.
+  TFakeNavigator = class(TCustomControl)
+  public
+    DataSource: TDataSource;
+  end;
+
+  TFakeButtonAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+  end;
+
+  TFakeNavigatorAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class function NavigatorButtons(const AControl: TControl;
+      out AEditing: Boolean): TArray<THelpChatNavigatorButton>; override;
+  end;
+
+  // Two adapters for the same control, each naming it its own way.
+  TFakeCaptionAAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class procedure Describe(const ACommand: THelpChatVclCommand); override;
+  end;
+
+  TFakeCaptionBAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class procedure Describe(const ACommand: THelpChatVclCommand); override;
+  end;
+
+  // What the events of the test hear.
+  TCommandProbe = class
+  public
+    Clicked: TObject;
+    Clicks: Integer;
+    PostButton: TControl;
+    PostAdapter: THelpChatVclCommandAdapterClass;
+    procedure Click(Sender: TObject);
+    procedure AcceptAll(Sender: TObject; const ACommand: THelpChatVclCommand; var AAccept: Boolean);
+  end;
+
+class function TFakeButtonAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := (AControl is TFakeShapeButton) or (AControl is TFakeGraphicButton);
+end;
+
+class function TFakeNavigatorAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := AControl is TFakeNavigator;
+end;
+
+class function TFakeNavigatorAdapter.NavigatorButtons(const AControl: TControl;
+  out AEditing: Boolean): TArray<THelpChatNavigatorButton>;
+var
+  LNavigator: TFakeNavigator;
+  LButton: TFakeGraphicButton;
+  I: Integer;
+begin
+  Result := nil;
+  LNavigator := TFakeNavigator(AControl);
+  AEditing := Assigned(LNavigator.DataSource) and Assigned(LNavigator.DataSource.DataSet) and
+    (LNavigator.DataSource.DataSet.State in dsEditModes);
+  for I := 0 to LNavigator.ControlCount - 1 do
+    if LNavigator.Controls[I] is TFakeGraphicButton then
+    begin
+      LButton := TFakeGraphicButton(LNavigator.Controls[I]);
+      Result := Result + [THelpChatNavigatorButton.Create(LButton, LButton.ButtonName, LButton.Kind)];
+    end;
+end;
+
+class function TFakeCaptionAAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := AControl is TFakeShapeButton;
+end;
+
+class procedure TFakeCaptionAAdapter.Describe(const ACommand: THelpChatVclCommand);
+begin
+  inherited;
+  ACommand.Caption := 'Seen by A';
+end;
+
+class function TFakeCaptionBAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := AControl is TFakeShapeButton;
+end;
+
+class procedure TFakeCaptionBAdapter.Describe(const ACommand: THelpChatVclCommand);
+begin
+  inherited;
+  ACommand.Caption := 'Seen by B';
+end;
+
+procedure TCommandProbe.Click(Sender: TObject);
+begin
+  Clicked := Sender;
+  Inc(Clicks);
+end;
+
+procedure TCommandProbe.AcceptAll(Sender: TObject; const ACommand: THelpChatVclCommand;
+  var AAccept: Boolean);
+begin
+  if SameText(ACommand.Id, 'navFake.post') then
+  begin
+    PostButton := ACommand.Button;
+    PostAdapter := ACommand.Adapter;
+  end;
+  AAccept := True;
+end;
+
+type
+  // What a handler of OnCommand reads of the buttons of a TDBNavigator.
+  TDBNavigatorProbe = class
+  public
+    NextButton: Integer;
+    NextControl, NextPressed: TControl;
+    procedure Watch(Sender: TObject; const ACommand: THelpChatVclCommand; var AAccept: Boolean);
+  end;
+
+procedure TDBNavigatorProbe.Watch(Sender: TObject; const ACommand: THelpChatVclCommand;
+  var AAccept: Boolean);
+begin
+  if SameText(ACommand.Id, 'navCustomers.next') then
+  begin
+    NextButton := ACommand.NavigatorButton;
+    NextControl := ACommand.Control;
+    NextPressed := ACommand.Button;
+  end;
+end;
+
+procedure TVclSkillTests.Commands_TheDBNavigator_IsPressedThroughItsNavigateBtn;
+var
+  LNavigator: TDBNavigator;
+  LProbe: TDBNavigatorProbe;
+  LText: string;
+begin
+  BuildDataForm;
+  LNavigator := TDBNavigator.Create(FForm);
+  LNavigator.Name := 'navCustomers';
+  LNavigator.Parent := FForm;
+  LNavigator.SetBounds(10, 400, 300, 25);
+  LNavigator.DataSource := FSource;
+  LProbe := TDBNavigatorProbe.Create;
+  try
+    FTable.First;
+    HelpChatVclSkills.OnCommand := LProbe.Watch;
+    LText := HelpChatVclListCommands(FForm);
+    HelpChatVclSkills.OnCommand := nil;
+    Assert.Contains(LText, '- navCustomers.next | ');
+    Assert.DoesNotContain(LText, 'navCustomers.post', 'a save');
+    Assert.AreEqual(Ord(nbNext), LProbe.NextButton, 'its TNavigateBtn');
+    Assert.IsTrue(LProbe.NextControl = LNavigator, 'the navigator is the control, as it always was');
+    Assert.IsTrue(LProbe.NextPressed is TSpeedButton, 'and the button is known too');
+    HelpChatVclPressCommand(FForm, 'navCustomers.next', False);
+    Assert.AreEqual(2, FTable.RecNo, 'BtnClick moved the record');
+    FTable.Edit;
+    try
+      LText := HelpChatVclListCommands(FForm);
+      Assert.DoesNotContain(LText, 'navCustomers.next', 'moving posts');
+      Assert.Contains(LText, 'navCustomers.cancel');
+    finally
+      FTable.Cancel;
+    end;
+  finally
+    HelpChatVclSkills.OnCommand := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.CommandAdapter_ThirdPartyButtons_ListedAndPressedOnlyOnceRegistered;
+var
+  LProbe: TCommandProbe;
+  LShape: TFakeShapeButton;
+  LGraphic: TFakeGraphicButton;
+  LText: string;
+begin
+  BuildPlainForm;
+  LProbe := TCommandProbe.Create;
+  try
+    LShape := TFakeShapeButton.Create(FForm);
+    LShape.Name := 'fcPrint';
+    LShape.Parent := FForm;
+    LShape.SetBounds(300, 520, 80, 25);
+    LShape.Caption := '&Print';
+    LShape.OnClick := LProbe.Click;
+    LGraphic := TFakeGraphicButton.Create(FForm);
+    LGraphic.Name := 'wwSearch';
+    LGraphic.Parent := FForm;
+    LGraphic.SetBounds(390, 520, 80, 25);
+    LGraphic.Caption := 'Search';
+    LGraphic.Hint := 'Search|Looks for a customer';
+    LGraphic.OnClick := LProbe.Click;
+    LText := HelpChatVclListCommands(FForm);
+    Assert.DoesNotContain(LText, 'fcPrint', 'no adapter yet');
+    Assert.DoesNotContain(LText, 'wwSearch', 'no adapter yet');
+    RegisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+    try
+      LText := HelpChatVclListCommands(FForm);
+      Assert.Contains(LText, '- btnCalc | Calculate | -', 'the buttons of the VCL are still there');
+      Assert.Contains(LText, '- fcPrint | Print | -');
+      Assert.Contains(LText, '- wwSearch | Search | -');
+      Assert.Contains(LText, 'Looks for a customer', 'the long hint');
+      HelpChatVclPressCommand(FForm, 'fcPrint', False);
+      Assert.AreEqual(1, LProbe.Clicks);
+      Assert.AreSame(LShape, LProbe.Clicked);
+      HelpChatVclPressCommand(FForm, 'wwSearch', False);
+      Assert.AreEqual(2, LProbe.Clicks);
+      Assert.AreSame(LGraphic, LProbe.Clicked);
+    finally
+      UnregisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+    end;
+    LText := HelpChatVclListCommands(FForm);
+    Assert.DoesNotContain(LText, 'fcPrint', 'unregistered');
+    Assert.DoesNotContain(LText, 'wwSearch', 'unregistered');
+    Assert.Contains(LText, 'btnCalc');
+  finally
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.CommandAdapter_APublishedModalResultOK_IsASave;
+var
+  LProbe: TCommandProbe;
+  LShape: TFakeShapeButton;
+begin
+  BuildPlainForm;
+  LProbe := TCommandProbe.Create;
+  RegisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+  try
+    LShape := TFakeShapeButton.Create(FForm);
+    LShape.Name := 'fcDone';
+    LShape.Parent := FForm;
+    LShape.SetBounds(300, 520, 80, 25);
+    LShape.Caption := 'Done';
+    LShape.ModalResult := mrOk;
+    Assert.DoesNotContain(HelpChatVclListCommands(FForm), 'fcDone', 'ModalResult OK, read through RTTI');
+    HelpChatVclSkills.OnCommand := LProbe.AcceptAll;
+    Assert.Contains(HelpChatVclListCommands(FForm), '- fcDone | Done | -', 'the application accepts it');
+    HelpChatVclSkills.OnCommand := nil;
+    LShape.ModalResult := mrCancel;
+    Assert.Contains(HelpChatVclListCommands(FForm), 'fcDone', 'Cancel saves nothing');
+  finally
+    HelpChatVclSkills.OnCommand := nil;
+    UnregisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.CommandAdapter_ThirdPartyNavigator_KeepsTheRulesOfANavigator;
+const
+  NAMES: array[0..5] of string = ('first', 'insert', 'refresh', 'edit', 'post', 'cancel');
+  KINDS: array[0..5] of THelpChatNavigateKind = (hnkMove, hnkInsert, hnkRefresh, hnkEdit,
+    hnkPost, hnkCancel);
+var
+  LProbe: TCommandProbe;
+  LNavigator: TFakeNavigator;
+  LButtons: array[0..5] of TFakeGraphicButton;
+  LText: string;
+  I: Integer;
+begin
+  BuildDataForm;
+  LProbe := TCommandProbe.Create;
+  // The loose-button adapter accepts the buttons of the navigator too: they
+  // must still be seen once, as buttons of the navigator.
+  RegisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+  RegisterHelpChatVclCommandAdapter(TFakeNavigatorAdapter);
+  try
+    LNavigator := TFakeNavigator.Create(FForm);
+    LNavigator.Name := 'navFake';
+    LNavigator.Parent := FForm;
+    LNavigator.SetBounds(10, 400, 300, 25);
+    LNavigator.DataSource := FSource;
+    for I := 0 to High(LButtons) do
+    begin
+      LButtons[I] := TFakeGraphicButton.Create(FForm);
+      LButtons[I].Name := 'wwNavBtn' + NAMES[I];
+      LButtons[I].Parent := LNavigator;
+      LButtons[I].SetBounds(I * 40, 0, 40, 25);
+      LButtons[I].ButtonName := NAMES[I];
+      LButtons[I].Kind := KINDS[I];
+      LButtons[I].Hint := UpperCase(NAMES[I][1]) + Copy(NAMES[I], 2, MaxInt) + ' record';
+      LButtons[I].OnClick := LProbe.Click;
+    end;
+    FTable.First;
+    LText := HelpChatVclListCommands(FForm);
+    Assert.Contains(LText, '- navFake.first | First record | -');
+    Assert.Contains(LText, '- navFake.insert | Insert record | -');
+    Assert.Contains(LText, '- navFake.refresh | Refresh record | -');
+    Assert.Contains(LText, '- navFake.edit | Edit record | -');
+    Assert.Contains(LText, '- navFake.cancel | Cancel record | -');
+    Assert.DoesNotContain(LText, 'navFake.post', 'a post is a save');
+    Assert.DoesNotContain(LText, 'wwNavBtn', 'the buttons of a navigator are not loose buttons');
+    HelpChatVclPressCommand(FForm, 'navFake.edit', False);
+    Assert.AreEqual(1, LProbe.Clicks);
+    Assert.AreSame(LButtons[3], LProbe.Clicked, 'the child is clicked');
+
+    FTable.Edit;
+    try
+      LText := HelpChatVclListCommands(FForm);
+      Assert.DoesNotContain(LText, 'navFake.first', 'moving posts');
+      Assert.DoesNotContain(LText, 'navFake.insert', 'inserting posts');
+      Assert.DoesNotContain(LText, 'navFake.refresh', 'reloading posts');
+      Assert.Contains(LText, 'navFake.cancel');
+      HelpChatVclSkills.OnCommand := LProbe.AcceptAll;
+      LText := HelpChatVclListCommands(FForm);
+      Assert.Contains(LText, 'navFake.post', 'the application accepts the save');
+      Assert.DoesNotContain(LText, 'navFake.first', 'what moves cannot be brought back');
+      Assert.AreSame(LButtons[4], LProbe.PostButton);
+      Assert.IsTrue(LProbe.PostAdapter = TFakeNavigatorAdapter, 'the adapter of the command');
+    finally
+      HelpChatVclSkills.OnCommand := nil;
+      FTable.Cancel;
+    end;
+
+    LButtons[5].Enabled := False;
+    LButtons[1].Visible := False;
+    LText := HelpChatVclListCommands(FForm);
+    Assert.DoesNotContain(LText, 'navFake.cancel', 'disabled');
+    Assert.DoesNotContain(LText, 'navFake.insert', 'hidden');
+    Assert.Contains(LText, 'navFake.first');
+  finally
+    HelpChatVclSkills.OnCommand := nil;
+    UnregisterHelpChatVclCommandAdapter(TFakeNavigatorAdapter);
+    UnregisterHelpChatVclCommandAdapter(TFakeButtonAdapter);
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.CommandAdapter_TheOneRegisteredLast_IsAskedFirst;
+var
+  LShape: TFakeShapeButton;
+begin
+  BuildPlainForm;
+  LShape := TFakeShapeButton.Create(FForm);
+  LShape.Name := 'fcPrint';
+  LShape.Parent := FForm;
+  LShape.SetBounds(300, 520, 80, 25);
+  LShape.Caption := 'Print';
+  RegisterHelpChatVclCommandAdapter(TFakeCaptionAAdapter);
+  RegisterHelpChatVclCommandAdapter(TFakeCaptionBAdapter);
+  try
+    Assert.Contains(HelpChatVclListCommands(FForm), '- fcPrint | Seen by B | -');
+    UnregisterHelpChatVclCommandAdapter(TFakeCaptionAAdapter);
+    RegisterHelpChatVclCommandAdapter(TFakeCaptionAAdapter);
+    Assert.Contains(HelpChatVclListCommands(FForm), '- fcPrint | Seen by A | -');
+  finally
+    UnregisterHelpChatVclCommandAdapter(TFakeCaptionAAdapter);
+    UnregisterHelpChatVclCommandAdapter(TFakeCaptionBAdapter);
+  end;
+end;
+
+{ third-party lists }
+
+type
+  // A grid of somebody else's (TwwDBGrid): a TCustomControl with a DataSource
+  // and no DataField, which is no TCustomDBGrid.
+  TFakeListGrid = class(TCustomControl)
+  private
+    FDataSource: TDataSource;
+  published
+    property DataSource: TDataSource read FDataSource write FDataSource;
+  end;
+
+  // What OnDescribeList of the test does, to the control it is aimed at.
+  TListProbe = class
+  public
+    Target: TClass;       // the controls it acts on (inherits from)
+    TargetNil: Boolean;   // or the list with no control
+    Refuse: Boolean;
+    DropDataSet: Boolean;
+    NewCaption: string;
+    SetFields: Boolean;
+    NewFields: TArray<TField>;
+    Calls, NilCalls: Integer;
+    procedure Describe(Sender: TObject; const AControl: TControl;
+      var AList: THelpChatDataList; var AAccept: Boolean);
+  end;
+
+procedure TListProbe.Describe(Sender: TObject; const AControl: TControl;
+  var AList: THelpChatDataList; var AAccept: Boolean);
+var
+  LApplies: Boolean;
+begin
+  Inc(Calls);
+  if AControl = nil then
+    Inc(NilCalls);
+  if TargetNil then
+    LApplies := AControl = nil
+  else
+    LApplies := Assigned(AControl) and Assigned(Target) and AControl.InheritsFrom(Target);
+  if not LApplies then
+    Exit;
+  if Refuse then
+    AAccept := False;
+  if DropDataSet then
+    AList.DataSet := nil;
+  if NewCaption <> '' then
+    AList.Caption := NewCaption;
+  if SetFields then
+    AList.SearchFields := NewFields;
+end;
+
+// count_records raises when the screen shows no list at all.
+function ShowsNoList(const AForm: TForm): Boolean;
+begin
+  try
+    HelpChatVclCountRecords(AForm, '');
+    Result := False;
+  except
+    on E: Exception do
+      Result := E.Message.Contains('shows no list of records');
+  end;
+end;
+
+function NewFakeGrid(const AForm: TForm; const ASource: TDataSource): TFakeListGrid;
+begin
+  Result := TFakeListGrid.Create(AForm);
+  Result.Parent := AForm;
+  Result.SetBounds(10, 150, 600, 200);
+  Result.DataSource := ASource;
+end;
+
+function NewNavigator(const AForm: TForm; const ASource: TDataSource): TDBNavigator;
+begin
+  Result := TDBNavigator.Create(AForm);
+  Result.Parent := AForm;
+  Result.SetBounds(10, 360, 240, 25);
+  Result.DataSource := ASource;
+end;
+
+procedure TVclSkillTests.ListEvent_ThirdPartyGrid_CaptionAndSearchFieldsAreCorrected;
+var
+  LProbe: TListProbe;
+begin
+  BuildDataForm;
+  FForm.FindComponent('grdCustomers').Free;
+  NewFakeGrid(FForm, FSource);
+  LProbe := TListProbe.Create;
+  try
+    // As it is: the name of the data set, and every visible field searched.
+    Assert.Contains(HelpChatVclCountRecords(FForm, ''), 'Customers');
+    Assert.Contains(HelpChatVclFindRecord(FForm, 'Rossi', '', '', False), 'on the record found');
+    FTable.First;
+    LProbe.Target := TFakeListGrid;
+    LProbe.NewCaption := 'The customer list';
+    LProbe.SetFields := True;
+    LProbe.NewFields := [FTable.FieldByName('Code'), FTable.FieldByName('Region')];
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    Assert.Contains(HelpChatVclCountRecords(FForm, ''), 'The customer list');
+    Assert.Contains(HelpChatVclFindRecord(FForm, 'Rossi', '', '', False), 'was not found');
+    Assert.Contains(HelpChatVclFindRecord(FForm, 'C2', '', '', False), 'on the record found');
+    Assert.AreEqual('C2', FTable.FieldByName('Code').AsString);
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.ListEvent_TheGridsSearchFieldsBeatTheNavigator_InEitherOrder;
+var
+  LProbe: TListProbe;
+  LPass: Integer;
+begin
+  BuildDataForm;
+  FForm.FindComponent('grdCustomers').Free;
+  LProbe := TListProbe.Create;
+  try
+    LProbe.Target := TFakeListGrid;
+    LProbe.SetFields := True;
+    LProbe.NewFields := [FTable.FieldByName('Code')];
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    for LPass := 1 to 2 do
+    begin
+      if LPass = 1 then
+      begin
+        NewNavigator(FForm, FSource);
+        NewFakeGrid(FForm, FSource);
+      end
+      else
+      begin
+        FreeAndNil(FForm);
+        FreeAndNil(FTable);
+        FreeAndNil(FRegions);
+        FreeAndNil(FSource);
+        FreeAndNil(FRegionSource);
+        BuildDataForm;
+        FForm.FindComponent('grdCustomers').Free;
+        LProbe.NewFields := [FTable.FieldByName('Code')];
+        NewFakeGrid(FForm, FSource);
+        NewNavigator(FForm, FSource);
+      end;
+      Assert.Contains(HelpChatVclFindRecord(FForm, 'Rossi', '', '', False),
+        'was not found', 'pass ' + IntToStr(LPass));
+      Assert.Contains(HelpChatVclFindRecord(FForm, 'C2', '', '', False),
+        'on the record found', 'pass ' + IntToStr(LPass));
+    end;
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.ListEvent_ARefusedDataSet_IsNotReAddedAsTheRecordOfTheForm;
+var
+  LProbe: TListProbe;
+begin
+  // The form has field controls over the data set, and a grid.
+  BuildDataForm;
+  Assert.Contains(HelpChatVclCountRecords(FForm, ''), 'record(s)');
+  LProbe := TListProbe.Create;
+  try
+    LProbe.Target := TDBGrid;
+    LProbe.Refuse := True;
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    Assert.IsTrue(ShowsNoList(FForm), 'the data set is not listed at all');
+    Assert.AreEqual(0, LProbe.NilCalls, 'not offered again with no control');
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.ListEvent_RefusingTheNavigator_IsNotRefusingTheGrid;
+var
+  LProbe: TListProbe;
+begin
+  BuildDataForm;
+  NewNavigator(FForm, FSource);
+  LProbe := TListProbe.Create;
+  try
+    // The navigator refused, the grid accepted: listed, once.
+    LProbe.Target := TDBNavigator;
+    LProbe.Refuse := True;
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    Assert.Contains(HelpChatVclCountRecords(FForm, ''), 'Customers');
+    Assert.AreEqual(0, LProbe.NilCalls);
+    // Both refused: not listed, and not re-added from the fields.
+    LProbe.Target := TControl;
+    LProbe.NilCalls := 0;
+    Assert.IsTrue(ShowsNoList(FForm), 'both refused: not listed');
+    Assert.AreEqual(0, LProbe.NilCalls);
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.ListEvent_TheRecordOfAForm_IsOfferedWithNoControl;
+var
+  LProbe: TListProbe;
+begin
+  BuildDataForm;
+  FForm.FindComponent('grdCustomers').Free;
+  LProbe := TListProbe.Create;
+  try
+    LProbe.TargetNil := True;
+    LProbe.NewCaption := 'The customer';
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    Assert.Contains(HelpChatVclCountRecords(FForm, ''), 'The customer');
+    Assert.AreEqual(1, LProbe.NilCalls, 'once for the data set, not per field');
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.ListEvent_WhatComesBack_IsChecked;
+var
+  LProbe: TListProbe;
+begin
+  BuildDataForm;
+  FForm.FindComponent('grdCustomers').Free;
+  NewFakeGrid(FForm, FSource);
+  LProbe := TListProbe.Create;
+  try
+    // A list with no data set is dropped, and not put back from the fields.
+    LProbe.Target := TFakeListGrid;
+    LProbe.DropDataSet := True;
+    HelpChatVclSkills.OnDescribeList := LProbe.Describe;
+    Assert.IsTrue(ShowsNoList(FForm), 'dropped, and not put back from the fields');
+    // A search field of another data set, and a nil one, are ignored.
+    LProbe.DropDataSet := False;
+    LProbe.SetFields := True;
+    LProbe.NewFields := [FRegions.FieldByName('Description'), nil, FTable.FieldByName('Code')];
+    Assert.Contains(HelpChatVclFindRecord(FForm, 'Lombardia', '', '', False), 'was not found');
+    Assert.Contains(HelpChatVclFindRecord(FForm, 'C2', '', '', False), 'on the record found');
+  finally
+    HelpChatVclSkills.OnDescribeList := nil;
+    LProbe.Free;
+  end;
+end;
+
 procedure TVclSkillTests.Pages_ShowANestedPage;
 var
   LResult: string;
@@ -996,6 +1690,205 @@ begin
     begin
       HelpChatVclShowPage(FForm, 'Accounting');
     end, Exception);
+end;
+
+{ the data-aware adapter a third party inherits, and the published properties }
+
+const
+  MAP_MARK = 'marked by the test adapter';
+
+type
+  // A combo box of somebody else's (InfoPower TwwDBComboBox): a control with a
+  // DataSource, a DataField, Items and a MapList.
+  TFakeMapCombo = class(TCustomControl)
+  private
+    FDataSource: TDataSource;
+    FDataField: string;
+    FItems: TStrings;
+    FMapList: Boolean;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+  published
+    property DataSource: TDataSource read FDataSource write FDataSource;
+    property DataField: string read FDataField write FDataField;
+    property Items: TStrings read FItems;
+    property MapList: Boolean read FMapList write FMapList;
+  end;
+
+  // Descends from the built-in data-aware adapter and marks the field it
+  // describes, the way an adapter of an application would add to it.
+  TMarkingAdapter = class(THelpChatVclDataAwareAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class procedure Describe(const AField: THelpChatVclField); override;
+  end;
+
+constructor TFakeMapCombo.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FItems := TStringList.Create;
+end;
+
+destructor TFakeMapCombo.Destroy;
+begin
+  FItems.Free;
+  inherited Destroy;
+end;
+
+class function TMarkingAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := (AControl is TFakeMapCombo) and inherited Accepts(AControl);
+end;
+
+class procedure TMarkingAdapter.Describe(const AField: THelpChatVclField);
+begin
+  inherited Describe(AField);
+  AField.OwnCaption := MAP_MARK;
+end;
+
+// The field of the form that the control of that name became, nil when none.
+function FindFieldById(const AFields: TObjectList<THelpChatVclField>; const AId: string): THelpChatVclField;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to AFields.Count - 1 do
+    if AFields[I].Id = AId then
+      Exit(AFields[I]);
+end;
+
+procedure TVclSkillTests.DataAware_MapList_SplitsTextAndValue;
+var
+  LCombo: TFakeMapCombo;
+  LFields: TObjectList<THelpChatVclField>;
+  LField: THelpChatVclField;
+begin
+  FTable := TFDMemTable.Create(nil);
+  FTable.FieldDefs.Add('Status', ftString, 10);
+  FTable.CreateDataSet;
+  FTable.AppendRecord(['Open']);
+  FSource := TDataSource.Create(nil);
+  FSource.DataSet := FTable;
+  FForm := TForm.CreateNew(nil);
+  FForm.Position := poDesigned;
+  FForm.SetBounds(-3000, 100, 400, 300);
+  LCombo := TFakeMapCombo.Create(FForm);
+  LCombo.Name := 'cbStatus';
+  LCombo.Parent := FForm;
+  LCombo.SetBounds(10, 10, 200, 25);
+  LCombo.DataSource := FSource;
+  LCombo.DataField := 'Status';
+  LCombo.Items.Add('Open'#9'O');
+  LCombo.Items.Add('Closed'#9'C');
+  LCombo.MapList := True;
+  FForm.Show;
+
+  LFields := HelpChatVclCollectFields(FForm);
+  try
+    LField := FindFieldById(LFields, 'cbStatus');
+    Assert.IsTrue(Assigned(LField), 'the combo is a field');
+    Assert.AreEqual(2, Length(LField.Choices));
+    Assert.AreEqual('Open', LField.Choices[0], 'the shown part is the choice');
+    Assert.AreEqual('Closed', LField.Choices[1]);
+    Assert.AreEqual('O', LField.ChoiceValues[0], 'the stored part is the value');
+    Assert.AreEqual('C', LField.ChoiceValues[1]);
+  finally
+    LFields.Free;
+  end;
+
+  LCombo.MapList := False;
+  LFields := HelpChatVclCollectFields(FForm);
+  try
+    LField := FindFieldById(LFields, 'cbStatus');
+    Assert.IsTrue(Assigned(LField), 'the combo is still a field');
+    Assert.AreEqual('Open'#9'O', LField.ChoiceValues[0], 'without MapList the whole item is the value');
+    Assert.AreEqual('Closed'#9'C', LField.ChoiceValues[1]);
+  finally
+    LFields.Free;
+  end;
+end;
+
+procedure TVclSkillTests.DataAware_Adapter_CanBeInherited;
+var
+  LCombo: TFakeMapCombo;
+  LEdit: TDBEdit;
+  LFields: TObjectList<THelpChatVclField>;
+  LField: THelpChatVclField;
+begin
+  FTable := TFDMemTable.Create(nil);
+  FTable.FieldDefs.Add('Status', ftString, 10);
+  FTable.CreateDataSet;
+  FTable.AppendRecord(['Open']);
+  FSource := TDataSource.Create(nil);
+  FSource.DataSet := FTable;
+  FForm := TForm.CreateNew(nil);
+  FForm.Position := poDesigned;
+  FForm.SetBounds(-3000, 100, 400, 300);
+  LCombo := TFakeMapCombo.Create(FForm);
+  LCombo.Name := 'cbStatus';
+  LCombo.Parent := FForm;
+  LCombo.SetBounds(10, 10, 200, 25);
+  LCombo.DataSource := FSource;
+  LCombo.DataField := 'Status';
+  LEdit := TDBEdit.Create(FForm);
+  LEdit.Name := 'edStatus';
+  LEdit.Parent := FForm;
+  LEdit.SetBounds(10, 50, 200, 25);
+  LEdit.DataSource := FSource;
+  LEdit.DataField := 'Status';
+  FForm.Show;
+
+  RegisterHelpChatVclFieldAdapter(TMarkingAdapter);
+  try
+    LFields := HelpChatVclCollectFields(FForm);
+    try
+      LField := FindFieldById(LFields, 'cbStatus');
+      Assert.IsTrue(Assigned(LField), 'the fake control is a field');
+      Assert.IsTrue(Assigned(LField.Field), 'the data set field is found');
+      Assert.AreEqual('Status', LField.Field.FieldName);
+      Assert.AreEqual(MAP_MARK, LField.OwnCaption, 'the inherited adapter described it, then the marker');
+      LField := FindFieldById(LFields, 'edStatus');
+      Assert.IsTrue(Assigned(LField), 'the TDBEdit is a field');
+      Assert.AreNotEqual(MAP_MARK, LField.OwnCaption, 'a TDBEdit is not the control of the test adapter');
+    finally
+      LFields.Free;
+    end;
+  finally
+    UnregisterHelpChatVclFieldAdapter(TMarkingAdapter);
+  end;
+end;
+
+procedure TVclSkillTests.PropHelpers_ReadPublishedProperties;
+var
+  LCombo: TFakeMapCombo;
+  LSource: TDataSource;
+begin
+  LSource := TDataSource.Create(nil);
+  LCombo := TFakeMapCombo.Create(nil);
+  try
+    LCombo.DataSource := LSource;
+    LCombo.DataField := 'Status';
+    LCombo.MapList := True;
+    Assert.AreEqual('Status', HelpChatPropString(LCombo, 'DataField'));
+    Assert.IsTrue(HelpChatPropObject(LCombo, 'DataSource') = LSource, 'the object of a class property');
+    Assert.AreEqual(1, HelpChatPropOrdinal(LCombo, 'MapList', 7), 'a Boolean is 1');
+    LCombo.MapList := False;
+    Assert.AreEqual(0, HelpChatPropOrdinal(LCombo, 'MapList', 7), 'a Boolean is 0');
+    Assert.AreEqual(7, HelpChatPropOrdinal(LCombo, 'NoSuchProp', 7), 'the default of a missing property');
+    Assert.AreEqual('', HelpChatPropString(LCombo, 'NoSuchProp'));
+    Assert.IsTrue(HelpChatPropObject(LCombo, 'NoSuchProp') = nil, 'no object for a missing property');
+    Assert.IsTrue(HelpChatHasProp(LCombo, 'DataField', [tkString, tkLString, tkWString, tkUString]));
+    Assert.IsFalse(HelpChatHasProp(LCombo, 'DataField', [tkClass]), 'a string is not a class');
+    Assert.IsFalse(HelpChatHasProp(LCombo, 'NoSuchProp', [tkString]));
+    Assert.AreEqual('', HelpChatPropString(nil, 'DataField'), 'a nil object');
+    Assert.IsTrue(HelpChatPropObject(nil, 'DataSource') = nil, 'a nil object');
+    Assert.AreEqual(5, HelpChatPropOrdinal(nil, 'MapList', 5), 'a nil object');
+    Assert.IsFalse(HelpChatHasProp(nil, 'DataField', [tkString]), 'a nil object');
+  finally
+    LCombo.Free;
+    LSource.Free;
+  end;
 end;
 
 initialization

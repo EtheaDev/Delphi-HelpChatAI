@@ -47,7 +47,9 @@
 ///  <c>FocusControl</c> it is, else its own caption, the display label of its
 ///  field, the nearest label on its left or above it, its text hint; its
 ///  description the hint. An application teaches the skills a control of its
-///  own with <see cref="RegisterHelpChatVclFieldAdapter" />, and corrects what
+///  own with <see cref="RegisterHelpChatVclFieldAdapter" />, a button or a
+///  navigator of its own with <see cref="RegisterHelpChatVclCommandAdapter" />,
+///  and corrects what
 ///  they see with the events of <see cref="HelpChatVclSkills" />.
 /// </summary>
 unit Vcl.HelpChatAI.Skills;
@@ -61,6 +63,7 @@ uses
 
 type
   THelpChatVclField = class;
+  THelpChatVclCommand = class;
 
   /// <summary>
   ///  What a kind of control is to the skills: whether it is a field, how it
@@ -116,14 +119,121 @@ type
     procedure Focus; override;
   end;
 
+  /// <summary>
+  ///  The adapter of every control with a published <c>DataSource</c> and
+  ///  <c>DataField</c>. An adapter for a third-party data-aware control
+  ///  descends from it, narrows <c>Accepts</c> to its class, calls
+  ///  <c>inherited Describe</c> and then adds what its control knows (a
+  ///  lookup, the choices). Registered last, an adapter is asked first: one
+  ///  that does not narrow <c>Accepts</c> takes every data-aware control.
+  /// </summary>
+  THelpChatVclDataAwareAdapter = class(THelpChatVclFieldAdapter)
+  public
+    /// <summary>True when the control has a published DataSource whose data
+    /// set holds the field named by its DataField.</summary>
+    class function Accepts(const AControl: TControl): Boolean; override;
+    /// <summary>Describes the field behind the control: its data set field,
+    /// lookup, choices and read-only flag.</summary>
+    class procedure Describe(const AField: THelpChatVclField); override;
+  end;
+
+  /// <summary>What a button of a navigator does to its record: what the
+  /// skills need to know to keep it from posting. <c>hnkMove</c> goes to
+  /// another record (first, prior, next, last); <c>hnkOther</c> is none of
+  /// the others.</summary>
+  THelpChatNavigateKind = (hnkOther, hnkMove, hnkInsert, hnkEdit, hnkDelete,
+    hnkPost, hnkCancel, hnkRefresh, hnkApplyUpdates, hnkCancelUpdates);
+
+  /// <summary>
+  ///  One button of a navigator, as its adapter describes it
+  ///  (<see cref="THelpChatVclCommandAdapter.NavigatorButtons" />). The skills
+  ///  leave out the ones that are hidden or disabled, the ones that move,
+  ///  insert or reload while the record is being edited, and offer a post or
+  ///  an apply only when <c>OnCommand</c> accepts it. Fill it with
+  ///  <see cref="Create" />, which sets the defaults.
+  /// </summary>
+  THelpChatNavigatorButton = record
+    /// <summary>The button: what is shown, enabled, and clicked.</summary>
+    Control: TControl;
+    /// <summary>"first", "post"...: the id of the command is
+    /// <c>&lt;navigator&gt;.&lt;name&gt;</c>.</summary>
+    Name: string;
+    /// <summary>What the button does to the record.</summary>
+    Kind: THelpChatNavigateKind;
+    /// <summary>What the user reads when the button has no hint (the short
+    /// hint wins); empty = the name.</summary>
+    Caption: string;
+    /// <summary>The <c>TNavigateBtn</c> of a button of a <c>TDBNavigator</c>,
+    /// which <c>THelpChatVclCommand.NavigatorButton</c> receives: the command
+    /// then names the navigator as its <c>Control</c>, as it always did. -1
+    /// for any other navigator (the default).</summary>
+    NavigatorButton: Integer;
+    /// <summary>A button with no caption of its own and no
+    /// <c>TNavigateBtn</c>.</summary>
+    class function Create(const AControl: TControl; const AName: string;
+      const AKind: THelpChatNavigateKind): THelpChatNavigatorButton; static;
+  end;
+
+  /// <summary>
+  ///  What a kind of control is to the <c>commands</c> skill: a button the
+  ///  assistant may press, a navigator whose buttons it may press, or nothing.
+  ///  Class methods only; the built-in ones cover <c>TDBNavigator</c>, the
+  ///  navigator of the LiveBindings and the buttons of the VCL
+  ///  (<c>TCustomButton</c>, <c>TSpeedButton</c>, <c>TToolButton</c>), and an
+  ///  application registers one for a control of its own (a third-party
+  ///  button or navigator) with <see cref="RegisterHelpChatVclCommandAdapter" />.
+  ///  The adapters registered last are asked first. What the skills decide
+  ///  stays theirs whatever the adapter: visible and enabled, inside the chat
+  ///  or not, the actions that move while editing, the saves, unique ids.
+  /// </summary>
+  THelpChatVclCommandAdapter = class abstract
+  public
+    /// <summary>True when the control is a button or a navigator of this
+    /// kind.</summary>
+    class function Accepts(const AControl: TControl): Boolean; virtual; abstract;
+    /// <summary>A plain button: fills <c>Caption</c>, <c>Hint</c>,
+    /// <c>ShortCut</c> and <c>IsSave</c> (<c>Id</c> arrives as the name of
+    /// the control, or "button"). The default is what the skills do for a
+    /// button of the VCL: its caption, else its hint, the caption of its
+    /// action, its name; a save when its <c>ModalResult</c> (a published one
+    /// too, read through RTTI) is OK, Yes, All or Yes to all, or its caption
+    /// or name says save. The skills add the saves of its action.</summary>
+    class procedure Describe(const ACommand: THelpChatVclCommand); virtual;
+    /// <summary>True when the control is a navigator: its buttons are then
+    /// the commands, and the controls inside it are not looked at. The
+    /// default asks <see cref="NavigatorButtons" /> whether it returns
+    /// any.</summary>
+    class function IsNavigator(const AControl: TControl): Boolean; virtual;
+    /// <summary>The buttons of a navigator, in the order they are shown, and
+    /// whether its record is being edited. The default returns none: the
+    /// control is a plain button.</summary>
+    class function NavigatorButtons(const AControl: TControl;
+      out AEditing: Boolean): TArray<THelpChatNavigatorButton>; virtual;
+    /// <summary>Presses the command: by default a click on <c>Button</c>,
+    /// else on <c>Control</c>.</summary>
+    class procedure Press(const ACommand: THelpChatVclCommand); virtual;
+  end;
+
+  THelpChatVclCommandAdapterClass = class of THelpChatVclCommandAdapter;
+
   /// <summary>One button the skills may press.</summary>
   THelpChatVclCommand = class(THelpChatSkillCommand)
   public
-    /// <summary>The control that is pressed.</summary>
+    /// <summary>The control that is pressed: the button, or for a button of
+    /// a <c>TDBNavigator</c> the navigator.</summary>
     Control: TControl;
     /// <summary>For a button of a <c>TDBNavigator</c>: its
     /// <c>TNavigateBtn</c>, else -1.</summary>
     NavigatorButton: Integer;
+    /// <summary>The adapter that found it: what presses it.</summary>
+    Adapter: THelpChatVclCommandAdapterClass;
+    /// <summary>For a button of a navigator: the button (the
+    /// <c>Control</c> of its <see cref="THelpChatNavigatorButton" />), else
+    /// nil.</summary>
+    Button: TControl;
+    /// <summary>For a button of a navigator: what it does to the record;
+    /// <c>hnkOther</c> for a plain button.</summary>
+    NavigateKind: THelpChatNavigateKind;
   end;
 
   /// <summary>Which control the skills work on: <c>ATarget</c> arrives as
@@ -139,6 +249,15 @@ type
   /// for one that looks like a save, True otherwise.</summary>
   THelpChatVclCommandEvent = procedure(Sender: TObject; const ACommand: THelpChatVclCommand;
     var AAccept: Boolean) of object;
+  /// <summary>Every list of records the skills found, before the model hears
+  /// of it: correct its Caption and SearchFields, or set <c>AAccept</c> False
+  /// to hide it. <c>AControl</c> is the grid or the navigator; nil for the
+  /// record of a form that shows fields of a data set and no list of it.
+  /// What comes back is checked: a nil <c>DataSet</c> drops the list, a
+  /// search field of another data set is ignored, an empty Id or Caption
+  /// goes back to what it was.</summary>
+  THelpChatVclListEvent = procedure(Sender: TObject; const AControl: TControl;
+    var AList: THelpChatDataList; var AAccept: Boolean) of object;
 
   /// <summary>What an application may change about the VCL skills, for the
   /// whole process (<see cref="HelpChatVclSkills" />).</summary>
@@ -147,6 +266,7 @@ type
     FOnGetTarget: THelpChatVclTargetEvent;
     FOnDescribeField: THelpChatVclFieldEvent;
     FOnCommand: THelpChatVclCommandEvent;
+    FOnDescribeList: THelpChatVclListEvent;
     function GetHideFieldValues: Boolean;
     procedure SetHideFieldValues(const Value: Boolean);
   public
@@ -161,6 +281,10 @@ type
     property OnDescribeField: THelpChatVclFieldEvent read FOnDescribeField write FOnDescribeField;
     /// <summary>Decides which buttons the assistant may press.</summary>
     property OnCommand: THelpChatVclCommandEvent read FOnCommand write FOnCommand;
+    /// <summary>Corrects or hides a list of records (a grid, a navigator, the
+    /// record of a form) before the model hears of it: the way to teach the
+    /// skills the columns of a grid of a third party.</summary>
+    property OnDescribeList: THelpChatVclListEvent read FOnDescribeList write FOnDescribeList;
   end;
 
 /// <summary>The options of the VCL skills.</summary>
@@ -171,6 +295,11 @@ function HelpChatVclSkills: THelpChatVclSkillOptions;
 procedure RegisterHelpChatVclFieldAdapter(const AAdapter: THelpChatVclFieldAdapterClass);
 /// <summary>Takes an adapter of the application away again.</summary>
 procedure UnregisterHelpChatVclFieldAdapter(const AAdapter: THelpChatVclFieldAdapterClass);
+/// <summary>Teaches the <c>commands</c> skill a button or a navigator.
+/// Asked before the ones registered earlier and the built-in ones.</summary>
+procedure RegisterHelpChatVclCommandAdapter(const AAdapter: THelpChatVclCommandAdapterClass);
+/// <summary>Takes a command adapter of the application away again.</summary>
+procedure UnregisterHelpChatVclCommandAdapter(const AAdapter: THelpChatVclCommandAdapterClass);
 
 /// <summary>The form the user is working on: the active form, unless it is
 /// the window of the chat or a dialog of the library, else the visible form
@@ -280,6 +409,7 @@ const
 var
   GOptions: THelpChatVclSkillOptions;
   GAdapters: TList<THelpChatVclFieldAdapterClass>;
+  GCommandAdapters: TList<THelpChatVclCommandAdapterClass>;
 
 { helpers }
 
@@ -317,6 +447,28 @@ begin
   for I := GAdapters.Count - 1 downto 0 do
     if GAdapters[I].Accepts(AControl) then
       Exit(GAdapters[I]);
+  Result := nil;
+end;
+
+procedure RegisterHelpChatVclCommandAdapter(const AAdapter: THelpChatVclCommandAdapterClass);
+begin
+  if Assigned(AAdapter) and not GCommandAdapters.Contains(AAdapter) then
+    GCommandAdapters.Add(AAdapter);
+end;
+
+procedure UnregisterHelpChatVclCommandAdapter(const AAdapter: THelpChatVclCommandAdapterClass);
+begin
+  if Assigned(GCommandAdapters) then
+    GCommandAdapters.Remove(AAdapter);
+end;
+
+function FindCommandAdapter(const AControl: TControl): THelpChatVclCommandAdapterClass;
+var
+  I: Integer;
+begin
+  for I := GCommandAdapters.Count - 1 downto 0 do
+    if GCommandAdapters[I].Accepts(AControl) then
+      Exit(GCommandAdapters[I]);
   Result := nil;
 end;
 
@@ -383,11 +535,8 @@ begin
 end;
 
 function HasProp(const AObject: TObject; const AName: string; const AKinds: TTypeKinds): Boolean;
-var
-  LInfo: PPropInfo;
 begin
-  LInfo := GetPropInfo(AObject, AName);
-  Result := Assigned(LInfo) and (LInfo^.PropType^^.Kind in AKinds);
+  Result := HelpChatHasProp(AObject, AName, AKinds);
 end;
 
 function PropBool(const AObject: TObject; const AName: string): Boolean;
@@ -397,10 +546,7 @@ end;
 
 function PropStr(const AObject: TObject; const AName: string): string;
 begin
-  if HasProp(AObject, AName, [tkString, tkLString, tkWString, tkUString]) then
-    Result := GetStrProp(AObject, AName)
-  else
-    Result := '';
+  Result := HelpChatPropString(AObject, AName);
 end;
 
 function InheritsFromName(const AObject: TObject; const AClassName: string): Boolean;
@@ -430,10 +576,7 @@ end;
 
 function PropObj(const AObject: TObject; const AName: string): TObject;
 begin
-  if HasProp(AObject, AName, [tkClass]) then
-    Result := GetObjectProp(AObject, AName)
-  else
-    Result := nil;
+  Result := HelpChatPropObject(AObject, AName);
 end;
 
 function CleanItems(const AItems: TStrings): TArray<string>;
@@ -452,6 +595,33 @@ begin
   SetLength(Result, AItems.Count);
   for I := 0 to AItems.Count - 1 do
     Result[I] := AItems[I];
+end;
+
+// The items of a list with MapList (InfoPower): each is "shown<TAB>stored".
+// The shown part is the choice, the stored part its value; an item with no
+// tab is both, as in the lists without MapList.
+procedure MappedItems(const AItems: TStrings; out AChoices, AValues: TArray<string>);
+var
+  I, LTab: Integer;
+  LItem: string;
+begin
+  SetLength(AChoices, AItems.Count);
+  SetLength(AValues, AItems.Count);
+  for I := 0 to AItems.Count - 1 do
+  begin
+    LItem := AItems[I];
+    LTab := Pos(#9, LItem);
+    if LTab > 0 then
+    begin
+      AChoices[I] := HelpChatCleanCaption(Copy(LItem, 1, LTab - 1));
+      AValues[I] := Copy(LItem, LTab + 1, MaxInt);
+    end
+    else
+    begin
+      AChoices[I] := HelpChatCleanCaption(LItem);
+      AValues[I] := LItem;
+    end;
+  end;
 end;
 
 function FirstToken(const AValue: string): string;
@@ -527,13 +697,6 @@ begin
 end;
 
 type
-  /// Any control with a published DataSource and DataField.
-  TDataAwareAdapter = class(THelpChatVclFieldAdapter)
-  public
-    class function Accepts(const AControl: TControl): Boolean; override;
-    class procedure Describe(const AField: THelpChatVclField); override;
-  end;
-
   TEditAdapter = class(THelpChatVclFieldAdapter)
   public
     class function Accepts(const AControl: TControl): Boolean; override;
@@ -588,9 +751,9 @@ type
       out AShown: string): string; override;
   end;
 
-{ TDataAwareAdapter }
+{ THelpChatVclDataAwareAdapter }
 
-class function TDataAwareAdapter.Accepts(const AControl: TControl): Boolean;
+class function THelpChatVclDataAwareAdapter.Accepts(const AControl: TControl): Boolean;
 var
   LSource: TObject;
   LDataField: string;
@@ -602,12 +765,13 @@ begin
     Assigned(TDataSource(LSource).DataSet.FindField(LDataField));
 end;
 
-class procedure TDataAwareAdapter.Describe(const AField: THelpChatVclField);
+class procedure THelpChatVclDataAwareAdapter.Describe(const AField: THelpChatVclField);
 var
   LControl: TControl;
   LListSource, LItems: TObject;
   LListField: string;
   LCheck: TDBCheckBox;
+  LChoices, LValues: TArray<string>;
 begin
   LControl := AField.Control;
   // A TDBEdit that hides what is typed: this adapter is asked before the
@@ -668,8 +832,19 @@ begin
       (AField.Kind in [hfkText, hfkInteger, hfkNumber]) then
     begin
       AField.Kind := hfkChoice;
-      AField.Choices := CleanItems(TStrings(LItems));
-      AField.ChoiceValues := RawItems(TStrings(LItems));
+      // Only a control with MapList (a third-party one) keeps "shown<TAB>
+      // stored" in its items; a TDBComboBox with a tab in an item stores it all.
+      if PropBool(LControl, 'MapList') then
+      begin
+        MappedItems(TStrings(LItems), LChoices, LValues);
+        AField.Choices := LChoices;
+        AField.ChoiceValues := LValues;
+      end
+      else
+      begin
+        AField.Choices := CleanItems(TStrings(LItems));
+        AField.ChoiceValues := RawItems(TStrings(LItems));
+      end;
       AField.ChoicesOnly := (LControl is TDBComboBox) and
         (TDBComboBox(LControl).Style in [csDropDownList, csOwnerDrawFixed, csOwnerDrawVariable]);
     end;
@@ -760,7 +935,9 @@ begin
       end;
     hfkMemo:
       begin
-        LEdit.Text := AText;
+        // The model separates the lines with \n (JSON); a VCL memo breaks
+        // a line only at CR LF.
+        LEdit.Text := AdjustLineBreaks(AText);
         AShown := AText;
       end;
   else
@@ -1305,7 +1482,43 @@ end;
 
 { lists }
 
-procedure CollectListControls(const AParent: TWinControl; var AList: TArray<THelpChatDataList>);
+// Offers a list to OnDescribeList and checks what comes back. False: the list
+// is not to be added; the data set it showed is remembered in ARefused, so
+// that it does not come back as the record of the form.
+function AcceptList(const ASender: TObject; const AControl: TControl;
+  var AItem: THelpChatDataList; const ARefused: TList<TDataSet>): Boolean;
+var
+  LOriginal: THelpChatDataList;
+  LAccept: Boolean;
+  LFields: TArray<TField>;
+  I: Integer;
+begin
+  if not Assigned(GOptions.OnDescribeList) then
+    Exit(True);
+  LOriginal := AItem;
+  LAccept := True;
+  GOptions.OnDescribeList(ASender, AControl, AItem, LAccept);
+  if not LAccept or (AItem.DataSet = nil) then
+  begin
+    if Assigned(ARefused) and Assigned(LOriginal.DataSet) and
+      (ARefused.IndexOf(LOriginal.DataSet) < 0) then
+      ARefused.Add(LOriginal.DataSet);
+    Exit(False);
+  end;
+  if AItem.Id = '' then
+    AItem.Id := LOriginal.Id;
+  if AItem.Caption = '' then
+    AItem.Caption := LOriginal.Caption;
+  LFields := nil;
+  for I := 0 to High(AItem.SearchFields) do
+    if Assigned(AItem.SearchFields[I]) and (AItem.SearchFields[I].DataSet = AItem.DataSet) then
+      LFields := LFields + [AItem.SearchFields[I]];
+  AItem.SearchFields := LFields;
+  Result := True;
+end;
+
+procedure CollectListControls(const AParent: TWinControl; var AList: TArray<THelpChatDataList>;
+  const ASender: TObject; const ARefused: TList<TDataSet>);
 var
   I, J: Integer;
   LControl: TControl;
@@ -1339,26 +1552,30 @@ begin
           if LGrid.Columns[J].Visible and Assigned(LGrid.Columns[J].Field) then
             LItem.SearchFields := LItem.SearchFields + [LGrid.Columns[J].Field];
       end;
-      LKnown := False;
-      for J := 0 to High(AList) do
-        if AList[J].DataSet = LItem.DataSet then
-        begin
-          // A grid says more than a navigator: it has the columns.
-          if (Length(AList[J].SearchFields) = 0) and (Length(LItem.SearchFields) > 0) then
-            AList[J] := LItem;
-          LKnown := True;
-        end;
-      if not LKnown then
-        AList := AList + [LItem];
+      if AcceptList(ASender, LControl, LItem, ARefused) then
+      begin
+        LKnown := False;
+        for J := 0 to High(AList) do
+          if AList[J].DataSet = LItem.DataSet then
+          begin
+            // A grid says more than a navigator: it has the columns.
+            if (Length(AList[J].SearchFields) = 0) and (Length(LItem.SearchFields) > 0) then
+              AList[J] := LItem;
+            LKnown := True;
+          end;
+        if not LKnown then
+          AList := AList + [LItem];
+      end;
     end;
     if LControl is TWinControl then
-      CollectListControls(TWinControl(LControl), AList);
+      CollectListControls(TWinControl(LControl), AList, ASender, ARefused);
   end;
 end;
 
 // The grids and the lists a LiveBindings link fills with a data set, shown
 // and outside the chat: a TStringGrid has no DataSource to tell it.
-procedure CollectBoundLists(const ARoot: TWinControl; var AList: TArray<THelpChatDataList>);
+procedure CollectBoundLists(const ARoot: TWinControl; var AList: TArray<THelpChatDataList>;
+  const ASender: TObject; const ARefused: TList<TDataSet>);
 var
   LLinks: TList<TComponent>;
   LLink: TComponent;
@@ -1385,12 +1602,17 @@ begin
       if LItem.Id = '' then
         LItem.Id := HelpChatDataSetName(LItem.DataSet);
       LItem.Caption := HelpChatDataSetName(LItem.DataSet);
+      if not AcceptList(ASender, TControl(LControl), LItem, ARefused) then
+        Continue;
       LKnown := False;
       for J := 0 to High(AList) do
         if AList[J].DataSet = LItem.DataSet then
         begin
+          // A grid with columns says more than a navigator without.
+          if (Length(AList[J].SearchFields) = 0) and (Length(LItem.SearchFields) > 0) then
+            AList[J] := LItem
           // A grid says more than a navigator: it is what the user reads.
-          if InheritsFromName(TControl(LControl), 'TCustomGrid') then
+          else if InheritsFromName(TControl(LControl), 'TCustomGrid') then
             AList[J].Id := LItem.Id;
           LKnown := True;
         end;
@@ -1613,16 +1835,221 @@ begin
     Result := AnyDataSetEditing(ARoot) or AnyBindingEditing(ARoot);
 end;
 
+{ THelpChatNavigatorButton }
+
+class function THelpChatNavigatorButton.Create(const AControl: TControl; const AName: string;
+  const AKind: THelpChatNavigateKind): THelpChatNavigatorButton;
+begin
+  Result := Default(THelpChatNavigatorButton);
+  Result.Control := AControl;
+  Result.Name := AName;
+  Result.Kind := AKind;
+  Result.NavigatorButton := -1;
+end;
+
+{ THelpChatVclCommandAdapter }
+
+class procedure THelpChatVclCommandAdapter.Describe(const ACommand: THelpChatVclCommand);
+const
+  SAVE_RESULTS = [mrOk, mrYes, mrAll, mrYesToAll];
+var
+  LControl: TControl;
+  LAction: TBasicAction;
+  LInfo: PPropInfo;
+  LIsSave: Boolean;
+begin
+  LControl := ACommand.Control;
+  LAction := TControlAccess(LControl).Action;
+  ACommand.Caption := HelpChatCleanCaption(ControlCaption(LControl));
+  if (ACommand.Caption = '') and (LControl.Hint <> '') then
+    ACommand.Caption := HelpChatCleanCaption(GetShortHint(LControl.Hint));
+  if (ACommand.Caption = '') and (LAction is TCustomAction) then
+    ACommand.Caption := HelpChatCleanCaption(TCustomAction(LAction).Caption);
+  if ACommand.Caption = '' then
+    ACommand.Caption := LControl.Name;
+  ACommand.Hint := Trim(GetLongHint(LControl.Hint));
+  if SameText(ACommand.Hint, ACommand.Caption) then
+    ACommand.Hint := '';
+  if (LAction is TCustomAction) and (TCustomAction(LAction).ShortCut <> 0) then
+    ACommand.ShortCut := ShortCutToText(TCustomAction(LAction).ShortCut);
+  // The modal result of a button of the VCL, or a published one of a
+  // button of somebody else's that is not a TCustomButton.
+  if LControl is TCustomButton then
+    LIsSave := TCustomButtonAccess(LControl).ModalResult in SAVE_RESULTS
+  else
+  begin
+    LInfo := GetPropInfo(LControl, 'ModalResult');
+    LIsSave := Assigned(LInfo) and (LInfo^.PropType^^.Kind = tkInteger) and
+      (Integer(GetOrdProp(LControl, LInfo)) in SAVE_RESULTS);
+  end;
+  ACommand.IsSave := LIsSave or HelpChatLooksLikeSave(ACommand.Caption, LControl.Name);
+end;
+
+class function THelpChatVclCommandAdapter.IsNavigator(const AControl: TControl): Boolean;
+var
+  LEditing: Boolean;
+begin
+  Result := Length(NavigatorButtons(AControl, LEditing)) > 0;
+end;
+
+class function THelpChatVclCommandAdapter.NavigatorButtons(const AControl: TControl;
+  out AEditing: Boolean): TArray<THelpChatNavigatorButton>;
+begin
+  AEditing := False;
+  Result := nil;
+end;
+
+class procedure THelpChatVclCommandAdapter.Press(const ACommand: THelpChatVclCommand);
+begin
+  if Assigned(ACommand.Button) then
+    TControlAccess(ACommand.Button).Click
+  else
+    TControlAccess(ACommand.Control).Click;
+end;
+
+type
+  // The buttons of the VCL: TCustomButton, TSpeedButton, TToolButton but its
+  // separators. The default Describe and Press are theirs.
+  TButtonCommandAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+  end;
+
+  // TDBNavigator: its buttons are told by their TNavigateBtn, and pressed
+  // through BtnClick, as a click on them would do.
+  TDBNavigatorCommandAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class function IsNavigator(const AControl: TControl): Boolean; override;
+    class function NavigatorButtons(const AControl: TControl;
+      out AEditing: Boolean): TArray<THelpChatNavigatorButton>; override;
+    class procedure Press(const ACommand: THelpChatVclCommand); override;
+  end;
+
+  // The navigator of the LiveBindings: its buttons are told by their index,
+  // never by their hint, a localized text of the RTL. Pressed as a click.
+  TBindNavigatorCommandAdapter = class(THelpChatVclCommandAdapter)
+  public
+    class function Accepts(const AControl: TControl): Boolean; override;
+    class function IsNavigator(const AControl: TControl): Boolean; override;
+    class function NavigatorButtons(const AControl: TControl;
+      out AEditing: Boolean): TArray<THelpChatNavigatorButton>; override;
+  end;
+
+// What a button of TNavigateBtn - or of TNavigateButton, which has its order
+// and its names - does to the record.
+function NavigateKindOf(const AIndex: Integer): THelpChatNavigateKind;
+begin
+  case AIndex of
+    Ord(nbFirst), Ord(nbPrior), Ord(nbNext), Ord(nbLast): Result := hnkMove;
+    Ord(nbInsert): Result := hnkInsert;
+    Ord(nbDelete): Result := hnkDelete;
+    Ord(nbEdit): Result := hnkEdit;
+    Ord(nbPost): Result := hnkPost;
+    Ord(nbCancel): Result := hnkCancel;
+    Ord(nbRefresh): Result := hnkRefresh;
+    Ord(nbApplyUpdates): Result := hnkApplyUpdates;
+    Ord(nbCancelUpdates): Result := hnkCancelUpdates;
+  else
+    Result := hnkOther;
+  end;
+end;
+
+// The button of a navigator whose index is of TNavigateBtn: named and
+// captioned after the enumeration ("first", "First").
+function NavigateBtnButton(const AButton: TControl; const AIndex: Integer): THelpChatNavigatorButton;
+var
+  LEnumName: string;
+begin
+  LEnumName := GetEnumName(TypeInfo(TNavigateBtn), AIndex);
+  Result := THelpChatNavigatorButton.Create(AButton, LowerCase(Copy(LEnumName, 3, MaxInt)),
+    NavigateKindOf(AIndex));
+  Result.Caption := Copy(LEnumName, 3, MaxInt);
+end;
+
+class function TButtonCommandAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := (AControl is TCustomButton) or (AControl is TSpeedButton) or
+    ((AControl is TToolButton) and not (TToolButton(AControl).Style in [tbsSeparator, tbsDivider]));
+end;
+
+class function TDBNavigatorCommandAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := AControl is TDBNavigator;
+end;
+
+class function TDBNavigatorCommandAdapter.IsNavigator(const AControl: TControl): Boolean;
+begin
+  Result := True;
+end;
+
+class function TDBNavigatorCommandAdapter.NavigatorButtons(const AControl: TControl;
+  out AEditing: Boolean): TArray<THelpChatNavigatorButton>;
+var
+  LNavigator: TDBNavigator;
+  LButton: TControl;
+  LIndex, J: Integer;
+begin
+  Result := nil;
+  LNavigator := TDBNavigator(AControl);
+  AEditing := Assigned(LNavigator.DataSource) and HelpChatIsEditing(LNavigator.DataSource.DataSet);
+  for J := 0 to LNavigator.ControlCount - 1 do
+    if LNavigator.Controls[J] is TSpeedButton then
+    begin
+      LButton := LNavigator.Controls[J];
+      LIndex := NavButtonIndex(LButton, J);
+      if (LIndex < Ord(Low(TNavigateBtn))) or (LIndex > Ord(High(TNavigateBtn))) then
+        Continue;
+      Result := Result + [NavigateBtnButton(LButton, LIndex)];
+      Result[High(Result)].NavigatorButton := LIndex;
+    end;
+end;
+
+class procedure TDBNavigatorCommandAdapter.Press(const ACommand: THelpChatVclCommand);
+begin
+  if (ACommand.Control is TDBNavigator) and (ACommand.NavigatorButton >= 0) then
+    TDBNavigator(ACommand.Control).BtnClick(TNavigateBtn(ACommand.NavigatorButton))
+  else
+    inherited;
+end;
+
+class function TBindNavigatorCommandAdapter.Accepts(const AControl: TControl): Boolean;
+begin
+  Result := (AControl is TWinControl) and InheritsFromName(AControl, 'TCustomBindNavigator');
+end;
+
+class function TBindNavigatorCommandAdapter.IsNavigator(const AControl: TControl): Boolean;
+begin
+  Result := True;
+end;
+
+class function TBindNavigatorCommandAdapter.NavigatorButtons(const AControl: TControl;
+  out AEditing: Boolean): TArray<THelpChatNavigatorButton>;
+var
+  LButton: TControl;
+  LIndex, J: Integer;
+  LIsPost, LMoves: Boolean;
+begin
+  Result := nil;
+  AEditing := HelpChatBindSourceEditing(PropObj(AControl, 'DataSource'));
+  for J := 0 to TWinControl(AControl).ControlCount - 1 do
+  begin
+    LButton := TWinControl(AControl).Controls[J];
+    if (LButton is TSpeedButton) and HelpChatBindNavigateButton(LButton, LIndex, LIsPost, LMoves) then
+      Result := Result + [NavigateBtnButton(LButton, LIndex)];
+  end;
+end;
+
 procedure CollectCommandControls(const AParent: TWinControl; const ARoot: TWinControl;
   const AList: THelpChatSkillCommandList; const ASender: TObject);
 var
-  I, J: Integer;
-  LControl, LButton: TControl;
+  I: Integer;
+  LControl: TControl;
+  LAdapter: THelpChatVclCommandAdapterClass;
   LCommand: THelpChatVclCommand;
-  LNavigator: TDBNavigator;
-  LIndex: Integer;
+  LButtons: TArray<THelpChatNavigatorButton>;
+  LButton: THelpChatNavigatorButton;
   LEditing: Boolean;
-  LEnumName: string;
   LAction: TBasicAction;
   LIsPost, LMoves: Boolean;
   LBindSource: TObject;
@@ -1632,67 +2059,41 @@ begin
     LControl := AParent.Controls[I];
     if not IsShown(LControl) or not IsEnabledChain(LControl, ARoot) or IsInsideChat(LControl) then
       Continue;
-    if LControl is TDBNavigator then
+    LAdapter := FindCommandAdapter(LControl);
+    if Assigned(LAdapter) and LAdapter.IsNavigator(LControl) then
     begin
-      LNavigator := TDBNavigator(LControl);
-      LEditing := Assigned(LNavigator.DataSource) and HelpChatIsEditing(LNavigator.DataSource.DataSet);
-      for J := 0 to LNavigator.ControlCount - 1 do
-        if (LNavigator.Controls[J] is TSpeedButton) and LNavigator.Controls[J].Visible and
-          LNavigator.Controls[J].Enabled then
-        begin
-          LButton := LNavigator.Controls[J];
-          LIndex := NavButtonIndex(LButton, J);
-          if (LIndex < Ord(Low(TNavigateBtn))) or (LIndex > Ord(High(TNavigateBtn))) then
-            Continue;
-          // Moving or inserting while a record is edited posts it.
-          if LEditing and (TNavigateBtn(LIndex) in [nbFirst, nbPrior, nbNext, nbLast, nbInsert, nbRefresh]) then
-            Continue;
-          LEnumName := GetEnumName(TypeInfo(TNavigateBtn), LIndex);
-          LCommand := THelpChatVclCommand.Create;
-          LCommand.Control := LNavigator;
-          LCommand.NavigatorButton := LIndex;
-          LCommand.Id := IfThen(LNavigator.Name <> '', LNavigator.Name, 'navigator') + '.' +
-            LowerCase(Copy(LEnumName, 3, MaxInt));
-          LCommand.Caption := HelpChatCleanCaption(GetShortHint(LButton.Hint));
-          if LCommand.Caption = '' then
-            LCommand.Caption := Copy(LEnumName, 3, MaxInt);
-          LCommand.IsSave := SameText(LEnumName, 'nbPost') or SameText(LEnumName, 'nbApplyUpdates');
-          AddCommand(AList, LCommand, ASender);
-        end;
-      Continue;
-    end;
-    // The navigator of the LiveBindings: its buttons are told by their index,
-    // never by their hint, a localized text of the RTL. Pressed as a click.
-    if InheritsFromName(LControl, 'TCustomBindNavigator') then
-    begin
-      LEditing := HelpChatBindSourceEditing(PropObj(LControl, 'DataSource'));
-      for J := 0 to TWinControl(LControl).ControlCount - 1 do
+      LButtons := LAdapter.NavigatorButtons(LControl, LEditing);
+      for LButton in LButtons do
       begin
-        LButton := TWinControl(LControl).Controls[J];
-        if not (LButton is TSpeedButton) or not LButton.Visible or not LButton.Enabled then
-          Continue;
-        if not HelpChatBindNavigateButton(LButton, LIndex, LIsPost, LMoves) then
+        if not Assigned(LButton.Control) or not LButton.Control.Visible or
+          not LButton.Control.Enabled then
           Continue;
         // Moving or inserting while a record is edited posts it.
-        if LEditing and LMoves then
+        if LEditing and (LButton.Kind in [hnkMove, hnkInsert, hnkRefresh]) then
           Continue;
-        // TNavigateButton has the order and the names of TNavigateBtn.
-        LEnumName := GetEnumName(TypeInfo(TNavigateBtn), LIndex);
         LCommand := THelpChatVclCommand.Create;
-        LCommand.Control := LButton;
-        LCommand.NavigatorButton := -1;
-        LCommand.Id := IfThen(LControl.Name <> '', LControl.Name, 'navigator') + '.' +
-          LowerCase(Copy(LEnumName, 3, MaxInt));
-        LCommand.Caption := HelpChatCleanCaption(GetShortHint(LButton.Hint));
+        LCommand.Adapter := LAdapter;
+        LCommand.Button := LButton.Control;
+        LCommand.NavigateKind := LButton.Kind;
+        LCommand.NavigatorButton := LButton.NavigatorButton;
+        // A button of a TDBNavigator is pressed through its navigator.
+        if LButton.NavigatorButton >= 0 then
+          LCommand.Control := LControl
+        else
+          LCommand.Control := LButton.Control;
+        LCommand.Id := IfThen(LControl.Name <> '', LControl.Name, 'navigator') + '.' + LButton.Name;
+        LCommand.Caption := HelpChatCleanCaption(GetShortHint(LButton.Control.Hint));
         if LCommand.Caption = '' then
-          LCommand.Caption := Copy(LEnumName, 3, MaxInt);
-        LCommand.IsSave := LIsPost;
+          LCommand.Caption := LButton.Caption;
+        if LCommand.Caption = '' then
+          LCommand.Caption := LButton.Name;
+        LCommand.IsSave := LButton.Kind in [hnkPost, hnkApplyUpdates];
         AddCommand(AList, LCommand, ASender);
       end;
+      // Its buttons are the ones above: never again as loose buttons.
       Continue;
     end;
-    if (LControl is TCustomButton) or (LControl is TSpeedButton) or
-      ((LControl is TToolButton) and not (TToolButton(LControl).Style in [tbsSeparator, tbsDivider])) then
+    if Assigned(LAdapter) then
     begin
       LAction := TControlAccess(LControl).Action;
       // Moving or inserting while a record is edited posts it: not offered,
@@ -1707,25 +2108,12 @@ begin
       LCommand := THelpChatVclCommand.Create;
       LCommand.Control := LControl;
       LCommand.NavigatorButton := -1;
-      LCommand.Caption := HelpChatCleanCaption(ControlCaption(LControl));
-      if (LCommand.Caption = '') and (LControl.Hint <> '') then
-        LCommand.Caption := HelpChatCleanCaption(GetShortHint(LControl.Hint));
-      if (LCommand.Caption = '') and (LAction is TCustomAction) then
-        LCommand.Caption := HelpChatCleanCaption(TCustomAction(LAction).Caption);
-      if LCommand.Caption = '' then
-        LCommand.Caption := LControl.Name;
-      LCommand.Hint := Trim(GetLongHint(LControl.Hint));
-      if SameText(LCommand.Hint, LCommand.Caption) then
-        LCommand.Hint := '';
-      if (LAction is TCustomAction) and (TCustomAction(LAction).ShortCut <> 0) then
-        LCommand.ShortCut := ShortCutToText(TCustomAction(LAction).ShortCut);
+      LCommand.Adapter := LAdapter;
       LCommand.Id := LControl.Name;
       if LCommand.Id = '' then
         LCommand.Id := 'button';
-      LCommand.IsSave := IsPostAction(LAction) or LIsPost or
-        ((LControl is TCustomButton) and
-         (TCustomButtonAccess(LControl).ModalResult in [mrOk, mrYes, mrAll, mrYesToAll])) or
-        HelpChatLooksLikeSave(LCommand.Caption, LControl.Name);
+      LAdapter.Describe(LCommand);
+      LCommand.IsSave := LCommand.IsSave or IsPostAction(LAction) or LIsPost;
       AddCommand(AList, LCommand, ASender);
     end;
     if LControl is TWinControl then
@@ -1735,8 +2123,8 @@ end;
 
 procedure ClickCommand(const ACommand: THelpChatVclCommand);
 begin
-  if ACommand.NavigatorButton >= 0 then
-    TDBNavigator(ACommand.Control).BtnClick(TNavigateBtn(ACommand.NavigatorButton))
+  if Assigned(ACommand.Adapter) then
+    ACommand.Adapter.Press(ACommand)
   else
     TControlAccess(ACommand.Control).Click;
 end;
@@ -1786,32 +2174,48 @@ var
   LField: THelpChatDataField;
   LItem: THelpChatDataList;
   LKnown: Boolean;
-  I: Integer;
+  LRefused: TList<TDataSet>;
+  I, J: Integer;
 begin
   Result := nil;
-  CollectListControls(FRoot, Result);
-  // The grids and the lists a LiveBindings link fills with a data set.
-  CollectBoundLists(FRoot, Result);
-  // The record of a form with no grid is a list of one too, to count and move.
-  LFields := Fields;
+  // The data sets the application refused: refusing the navigator is not
+  // refusing the grid, so at the end only those no accepted list shows count.
+  LRefused := TList<TDataSet>.Create;
   try
-    for LField in LFields do
-      if (LField.DataSet <> nil) then
-      begin
-        LKnown := False;
-        for I := 0 to High(Result) do
-          LKnown := LKnown or (Result[I].DataSet = LField.DataSet);
-        if not LKnown then
+    CollectListControls(FRoot, Result, Sender, LRefused);
+    // The grids and the lists a LiveBindings link fills with a data set.
+    CollectBoundLists(FRoot, Result, Sender, LRefused);
+    for I := LRefused.Count - 1 downto 0 do
+      for J := 0 to High(Result) do
+        if Result[J].DataSet = LRefused[I] then
         begin
-          LItem := Default(THelpChatDataList);
-          LItem.DataSet := LField.DataSet;
-          LItem.Id := HelpChatDataSetName(LField.DataSet);
-          LItem.Caption := LItem.Id;
-          Result := Result + [LItem];
+          LRefused.Delete(I);
+          Break;
         end;
-      end;
+    // The record of a form with no grid is a list of one too, to count and move.
+    LFields := Fields;
+    try
+      for LField in LFields do
+        if (LField.DataSet <> nil) and (LRefused.IndexOf(LField.DataSet) < 0) then
+        begin
+          LKnown := False;
+          for I := 0 to High(Result) do
+            LKnown := LKnown or (Result[I].DataSet = LField.DataSet);
+          if not LKnown then
+          begin
+            LItem := Default(THelpChatDataList);
+            LItem.DataSet := LField.DataSet;
+            LItem.Id := HelpChatDataSetName(LField.DataSet);
+            LItem.Caption := LItem.Id;
+            if AcceptList(Sender, nil, LItem, LRefused) then
+              Result := Result + [LItem];
+          end;
+        end;
+    finally
+      LFields.Free;
+    end;
   finally
-    LFields.Free;
+    LRefused.Free;
   end;
 end;
 
@@ -2085,11 +2489,17 @@ initialization
   RegisterHelpChatVclFieldAdapter(TRadioGroupAdapter);
   RegisterHelpChatVclFieldAdapter(TRadioButtonAdapter);
   RegisterHelpChatVclFieldAdapter(TDatePickerAdapter);
-  RegisterHelpChatVclFieldAdapter(TDataAwareAdapter);
+  RegisterHelpChatVclFieldAdapter(THelpChatVclDataAwareAdapter);
+  GCommandAdapters := TList<THelpChatVclCommandAdapterClass>.Create;
+  // Before any of the application, which are then asked first.
+  RegisterHelpChatVclCommandAdapter(TButtonCommandAdapter);
+  RegisterHelpChatVclCommandAdapter(TBindNavigatorCommandAdapter);
+  RegisterHelpChatVclCommandAdapter(TDBNavigatorCommandAdapter);
   HelpChatRegisterScreenProvider(TVclScreenProvider);
 
 finalization
   HelpChatUnregisterScreenProvider(TVclScreenProvider);
+  FreeAndNil(GCommandAdapters);
   FreeAndNil(GAdapters);
   FreeAndNil(GOptions);
 

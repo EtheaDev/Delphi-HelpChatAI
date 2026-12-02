@@ -30,7 +30,8 @@
 ///  else the link text in the table of contents, else the file name), URL
 ///  (relative path with the extension swapped), summary (first meaningful
 ///  paragraph), plain text for scoring, and keywords: the breadcrumb of the
-///  page in the table of contents (<c>index.md</c>), when present, so a page
+///  page in the table of contents (<c>index.md</c>, written as a list, as links
+///  or as a table with a menu path per row), when present, so a page
 ///  titled "Esecuzione Report" also answers to "Report Player". Encoding is
 ///  detected per file (BOM, UTF-8 validation, else ANSI). Pure RTL: the CLI in
 ///  <c>Tools/HelpIndexBuilder</c> is a thin wrapper, and a host application can
@@ -131,6 +132,11 @@ type
     Title: string;
     /// <summary>Titles of the ancestors, outermost first.</summary>
     Breadcrumb: TArray<string>;
+    /// <summary>Other names of the page: the menu paths of a table of
+    /// contents written as a table, when the same page appears under more
+    /// than one (the first becomes the title and the breadcrumb), and what a
+    /// later list item replaced. Empty for a page named once.</summary>
+    Keywords: TArray<string>;
   end;
 
   /// <summary>
@@ -184,8 +190,17 @@ type
     class function CollapseText(const APlainText: string; const AMaxLength: Integer): string; static;
     /// <summary>Parses a table of contents made of Markdown links, nested by
     /// indentation and list markers: "[**Section**](a.md)", "- [Page](b.md)",
-    /// "    - [_Sub page_](c.md)". Keys are the linked file names, lower-case,
-    /// with forward slashes. Entries without a link are ignored.</summary>
+    /// "    - [_Sub page_](c.md)". A table row is read too: with the link in
+    /// the first cell it is a top level entry (any later link in the row is
+    /// ignored); with a menu path in the first cell and the link in a later
+    /// one ("| Tables › Base tables › Ports | [ports](Base%20tables/ports.md) |")
+    /// the path is split on "›" and ">" (never on "/"), the last segment is
+    /// the title, the others the breadcrumb, and the text of the link is
+    /// ignored. The same page under several paths keeps the first as its
+    /// title and gathers the segments of the others in <c>Keywords</c>.
+    /// Keys are the linked file names, percent-decoded, lower-case, with
+    /// forward slashes; a target that was written encoded is also kept under
+    /// its raw name. Entries without a link are ignored.</summary>
     class function ParseToc(const AMarkdown: string): TDictionary<string, THelpChatTocEntry>; static;
     /// <summary>Cleans a TOC/heading title: emphasis markers, surrounding spaces.</summary>
     class function CleanTitle(const ATitle: string): string; static;
@@ -529,14 +544,94 @@ end;
 
 class function THelpChatIndexBuilder.ParseToc(const AMarkdown: string): TDictionary<string, THelpChatTocEntry>;
 var
-  LLine, LTitle, LFile, LIndent: string;
-  LMatch: TMatch;
-  LLevel, I: Integer;
+  LLine, LTitle, LIndent, LCell, LRaw: string;
+  LMatch, LLink: TMatch;
+  LLevel, I, P: Integer;
   LStack: TList<string>;
   LEntry: THelpChatTocEntry;
+  LPathKeys: TList<string>;
+  LSegments: TArray<string>;
+  LSegment: string;
+  LKeys: TArray<string>;
+  LKey: string;
+
+  function KeyOf(const ATarget: string): string;
+  begin
+    Result := ATarget.Trim.Replace('\', '/').ToLower;
+    if Result.StartsWith('./') then
+      Result := Result.Substring(2);
+  end;
+
+  // The keys a target is known by: the decoded path, and the raw one when it
+  // differs (a file whose name really contains "%20").
+  function KeysOf(const ATarget: string): TArray<string>;
+  var
+    LDecoded, LPlain: string;
+  begin
+    LPlain := KeyOf(ATarget);
+    LDecoded := KeyOf(HelpChatDecodeUrlPath(ATarget.Trim));
+    if LDecoded = LPlain then
+      Result := [LDecoded]
+    else
+      Result := [LDecoded, LPlain];
+  end;
+
+  procedure AddUnique(var AList: TArray<string>; const AValue: string);
+  var
+    S: string;
+  begin
+    if AValue = '' then
+      Exit;
+    for S in AList do
+      if SameText(S, AValue) then
+        Exit;
+    AList := AList + [AValue];
+  end;
+
+  procedure PutEntry(const AKey: string; const ANew: THelpChatTocEntry; const AIsPath: Boolean);
+  var
+    LOld, LNew: THelpChatTocEntry;
+    S: string;
+  begin
+    if Result.TryGetValue(AKey, LOld) then
+    begin
+      if AIsPath then
+      begin
+        // The same page under another menu path: its names are keywords.
+        AddUnique(LOld.Keywords, ANew.Title);
+        for S in ANew.Breadcrumb do
+          AddUnique(LOld.Keywords, S);
+        Result.AddOrSetValue(AKey, LOld);
+      end
+      else
+      begin
+        LNew := ANew;
+        LNew.Keywords := LOld.Keywords;
+        if LPathKeys.Contains(AKey) then
+        begin
+          // What a path row said is not lost when a list item takes over.
+          AddUnique(LNew.Keywords, LOld.Title);
+          for S in LOld.Breadcrumb do
+            AddUnique(LNew.Keywords, S);
+          LPathKeys.Remove(AKey);
+        end;
+        Result.AddOrSetValue(AKey, LNew);
+      end;
+    end
+    else
+    begin
+      LNew := ANew;
+      LNew.Keywords := nil;
+      Result.Add(AKey, LNew);
+      if AIsPath then
+        LPathKeys.Add(AKey);
+    end;
+  end;
+
 begin
   Result := TDictionary<string, THelpChatTocEntry>.Create;
   LStack := TList<string>.Create;
+  LPathKeys := TList<string>.Create;
   try
     for LLine in AMarkdown.Replace(#13, '').Split([#10]) do
     begin
@@ -545,7 +640,42 @@ begin
       // table is a table of contents too, and its rows are all top level.
       LMatch := TRegEx.Match(LLine, '^([ \t]*)(?:\|\s*)?(?:[-*+]\s+)?\[([^\]]+)\]\(([^)#]+\.md)(?:#[^)]*)?\)');
       if not LMatch.Success then
+      begin
+        if not TRegEx.IsMatch(LLine, '^[ \t]*\|') then
+          Continue;
+        // A table row whose first cell is no link: when it holds text and a
+        // later cell has the link, the text is the menu path of the page.
+        LCell := LLine.TrimLeft.Substring(1);
+        P := LCell.IndexOf('|');
+        if P >= 0 then
+          LCell := LCell.Substring(0, P);
+        LCell := LCell.Trim;
+        if (LCell = '') or LCell.Contains('](') then
+          Continue;
+        LRaw := '';
+        for LLink in TRegEx.Matches(LLine, '\[([^\]]+)\]\(([^)#]+\.md)(?:#[^)]*)?\)') do
+          if not LLink.Groups[2].Value.Contains('://') then
+          begin
+            LRaw := LLink.Groups[2].Value;
+            Break;
+          end;
+        if LRaw = '' then
+          Continue;
+        LSegments := nil;
+        for LSegment in LCell.Split([#$203A, '>']) do
+          if CleanTitle(LSegment) <> '' then
+            LSegments := LSegments + [CleanTitle(LSegment)];
+        if Length(LSegments) = 0 then
+          Continue;
+        LEntry.Title := LSegments[High(LSegments)];
+        LEntry.Breadcrumb := Copy(LSegments, 0, High(LSegments));
+        LEntry.Keywords := nil;
+        for LKey in KeysOf(LRaw) do
+          PutEntry(LKey, LEntry, True);
+        LStack.Clear;
+        LStack.Add(LEntry.Title);
         Continue;
+      end;
       LIndent := LMatch.Groups[1].Value.Replace(#9, '    ');
       // Level: 0 for a bare top-level link, 1 for "- [..]", +1 per 4 spaces.
       if TRegEx.IsMatch(LLine, '^[ \t]*[-*+]\s+') then
@@ -553,9 +683,7 @@ begin
       else
         LLevel := 0;
       LTitle := CleanTitle(LMatch.Groups[2].Value);
-      LFile := LMatch.Groups[3].Value.Trim.Replace('\', '/').ToLower;
-      if LFile.StartsWith('./') then
-        LFile := LFile.Substring(2);
+      LKeys := KeysOf(LMatch.Groups[3].Value);
 
       while LStack.Count > LLevel do
         LStack.Delete(LStack.Count - 1);
@@ -567,10 +695,13 @@ begin
       for I := 0 to LStack.Count - 1 do
         if LStack[I] <> '' then
           LEntry.Breadcrumb := LEntry.Breadcrumb + [LStack[I]];
-      Result.AddOrSetValue(LFile, LEntry);
+      LEntry.Keywords := nil;
+      for LKey in LKeys do
+        PutEntry(LKey, LEntry, False);
       LStack.Add(LTitle);
     end;
   finally
+    LPathKeys.Free;
     LStack.Free;
   end;
 end;
@@ -661,6 +792,9 @@ begin
         else if not SameText(LPage.Title, LTocEntry.Title) then
           LKeywords.Add(LTocEntry.Title);
         for K in LTocEntry.Breadcrumb do
+          if not AlreadyIn(LKeywords, K) and not SameText(K, LPage.Title) then
+            LKeywords.Add(K);
+        for K in LTocEntry.Keywords do
           if not AlreadyIn(LKeywords, K) and not SameText(K, LPage.Title) then
             LKeywords.Add(K);
       end
