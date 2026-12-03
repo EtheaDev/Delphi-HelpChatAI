@@ -88,6 +88,10 @@ begin
   // The same provider, models, manual and key as the general assistant...
   Result.Settings.Assign(AGeneral.Settings);
   Result.OnDecryptSecret := AGeneral.OnDecryptSecret;
+  // The configuration and the state in the same registry key: the profile
+  // keeps the state of each assistant apart.
+  Result.RegistryKey := AGeneral.RegistryKey;
+  Result.StateStorage := AGeneral.StateStorage;
   // ...and what makes it another assistant. The profile gives it an engine
   // and a conversation of its own.
   Result.Profile := SALES_PROFILE;

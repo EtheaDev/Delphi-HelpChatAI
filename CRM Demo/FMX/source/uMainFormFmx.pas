@@ -659,7 +659,7 @@ begin
   // One row per service (Claude, Gemini, OpenAI), the one of the model in
   // use in bold: while at it, the user registers the others too.
   LRequests := AppSecretKeyRequests(HelpChat.RunSettings);
-  TLicenseActivationFormFmx.Execute(LRequests, THelpChatSettings.UserConfigFile,
+  TLicenseActivationFormFmx.Execute(LRequests, AppSecretStorePlace(HelpChat.RegistryKey),
     procedure(AKeys: TArray<string>)
     var
       LRequest: TAppSecretKeyRequest;
@@ -668,7 +668,7 @@ begin
       // Encrypted, into the section of the provider or the model of the
       // catalogue with an endpoint of its own, and applied at once: what
       // stays in memory is the encrypted one.
-      AppSecretActivate(HelpChat.RunSettings, LRequests, AKeys);
+      AppSecretActivate(HelpChat.RunSettings, LRequests, AKeys, HelpChat.RegistryKey);
       // The model in use still has no key, but the user registered another:
       // switch to the first that can answer. Models offers only those (plus
       // the one in use), and the switch reaches the panel too.

@@ -7,24 +7,31 @@
     The demo asks for a key only when the model it is about to use needs one
     and cannot find it - at startup, and when the user switches model in the
     panel. The key of a model is looked for, in this order, in the settings
-    of the component, in the three helpchatai.json files (the shared one in
-    %APPDATA%\HelpChatAI, the one next to the executable, the per-application
-    one in %APPDATA%\<exe>) and in the environment variable of its service
-    (ANTHROPIC_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY, OPENAI_API_KEY) - so
-    showing the activation window means taking all of them out of the way.
+    of the component, in the shared helpchatai.json (%APPDATA%\HelpChatAI),
+    in the one next to the executable, in the registry of the user
+    (HKCU\Software\Ethea\HelpChatAI\CRMDemo\<VCL|FMX>\Configuration), in the
+    per-application file of earlier versions (%APPDATA%\<exe>), in the registry
+    of the machine (the same key under HKLM) and in the environment variable
+    of its service (ANTHROPIC_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY,
+    OPENAI_API_KEY) - so showing the activation window means taking all of
+    them out of the way.
 
-    This script does two things and warns about the rest:
+    This script does three things and warns about the rest:
 
+      - deletes HKCU\Software\Ethea\HelpChatAI\CRMDemo\<VCL|FMX>\Configuration,
+        which is where the demo writes the encrypted key (State and Ui, the
+        model, the language and the place of the window, are left alone);
       - deletes the per-application file(s) %APPDATA%\VCL_CRMDemo\helpchatai.json
-        and %APPDATA%\FMX_CRMDemo\helpchatai.json, which is where the demo
-        writes the encrypted key;
+        and %APPDATA%\FMX_CRMDemo\helpchatai.json, where earlier versions of
+        the demo wrote it;
       - moves the shared %APPDATA%\HelpChatAI\helpchatai.json aside, to
         helpchatai.json.bak. It is never deleted: it is the file that holds
         your key in clear, and -Restore brings it back.
 
-    It warns when one of those variables is set in this session, or when a
-    helpchatai.json next to one of the executables carries an ApiKey: either
-    would answer before the window ever appears.
+    It warns when one of those variables is set in this session, when a
+    helpchatai.json next to one of the executables carries an ApiKey, or when
+    the key of the demo under HKLM exists (only an administrator can remove
+    it): any of them would answer before the window ever appears.
 
 .PARAMETER Framework
     Which demo to reset: VCL, FMX or Both (default: Both).
@@ -35,8 +42,8 @@
 
 .PARAMETER Restore
     Undo: brings helpchatai.json.bak back to helpchatai.json. The encrypted
-    per-application files stay deleted - they are written again at the next
-    activation.
+    keys in the registry and in the per-application files stay deleted -
+    they are written again at the next activation.
 
 .EXAMPLE
     .\ResetDemoKey.ps1
@@ -65,11 +72,14 @@ $sharedFile = Join-Path $env:APPDATA "HelpChatAI\helpchatai.json"
 $sharedBak = "$sharedFile.bak"
 
 $userFiles = @()
+$registryKeys = @()
 if ($Framework -in @("VCL", "Both")) {
     $userFiles += Join-Path $env:APPDATA "VCL_CRMDemo\helpchatai.json"
+    $registryKeys += "Software\Ethea\HelpChatAI\CRMDemo\VCL"
 }
 if ($Framework -in @("FMX", "Both")) {
     $userFiles += Join-Path $env:APPDATA "FMX_CRMDemo\helpchatai.json"
+    $registryKeys += "Software\Ethea\HelpChatAI\CRMDemo\FMX"
 }
 
 if ($Restore) {
@@ -87,7 +97,19 @@ if ($Restore) {
     exit 0
 }
 
-# ---- the encrypted key the demo wrote
+# ---- the encrypted key the demo wrote: the registry of the user
+foreach ($key in $registryKeys) {
+    $configKey = "HKCU:\$key\Configuration"
+    if (Test-Path $configKey) {
+        Remove-Item $configKey -Recurse
+        Write-Host "Deleted  HKCU\$key\Configuration" -ForegroundColor Green
+    }
+    else {
+        Write-Host "Already gone: HKCU\$key\Configuration" -ForegroundColor DarkGray
+    }
+}
+
+# ---- ... and the per-application files of earlier versions
 foreach ($file in $userFiles) {
     if (Test-Path $file) {
         Remove-Item $file
@@ -119,6 +141,12 @@ foreach ($variable in @("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
     if ([Environment]::GetEnvironmentVariable($variable)) {
         Write-Host "WARNING: $variable is set in this session - a model of that service will find it and never ask." -ForegroundColor Yellow
         Write-Host "         Start the demo from a prompt where it is not set, or clear it first." -ForegroundColor Yellow
+    }
+}
+
+foreach ($key in $registryKeys) {
+    if (Test-Path "HKLM:\$key\Configuration") {
+        Write-Host "WARNING: HKLM\$key\Configuration exists - it wins over everything, and only an administrator can remove it." -ForegroundColor Yellow
     }
 }
 

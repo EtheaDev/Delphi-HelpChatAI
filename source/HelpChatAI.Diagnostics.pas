@@ -163,10 +163,13 @@ procedure HelpChatExpandSettingsPaths(const ASettings: THelpChatSettings;
 /// executable: it is read when <c>AExeFile</c> says which executable that is
 /// (only its name is used), and left out otherwise. A file that is not valid
 /// JSON, or that still uses a key removed in 1.7, raises
-/// <c>EHelpChatConfigError</c> too.</summary>
+/// <c>EHelpChatConfigError</c> too. With <c>ARegistryKey</c> the registry
+/// is read as the application reads it (<c>THelpChatSettings.ConfigSources</c>),
+/// and its paths are listed in <c>AConfigFiles</c> with the files.</summary>
 function HelpChatSettingsForFolder(const ASource: THelpChatSettings;
   const ABaseFolder, AConfigFileName: string;
-  out AConfigFiles: TArray<string>; const AExeFile: string = ''): THelpChatSettings;
+  out AConfigFiles: TArray<string>; const AExeFile: string = '';
+  const ARegistryKey: string = ''): THelpChatSettings;
 
 /// <summary>Points the conversation of a design-time preview at a file of
 /// its own project: <c>%APPDATA%\HelpChatAI\Preview\&lt;Project&gt;-&lt;hash&gt;\</c>,
@@ -575,7 +578,7 @@ begin
     LValue := nil;
     try
       try
-        LValue := TJSONObject.ParseJSONValue(TFile.ReadAllText(LFile, TEncoding.UTF8));
+        LValue := TJSONObject.ParseJSONValue(THelpChatSettings.ReadConfigSourceText(LFile));
       except
         LValue := nil;
       end;
@@ -707,45 +710,36 @@ end;
 
 function HelpChatSettingsForFolder(const ASource: THelpChatSettings;
   const ABaseFolder, AConfigFileName: string;
-  out AConfigFiles: TArray<string>; const AExeFile: string): THelpChatSettings;
+  out AConfigFiles: TArray<string>; const AExeFile, ARegistryKey: string): THelpChatSettings;
 var
-  LFile: string;
-  LCandidates: TArray<string>;
+  LSource: string;
+  LSources: TArray<string>;
 begin
   AConfigFiles := nil;
   Result := THelpChatSettings.Create;
   try
     Result.Assign(ASource);
     HelpChatExpandSettingsPaths(Result, ABaseFolder);
-    if Trim(AConfigFileName) <> '' then
+    // Named: that one alone (and the machine), resolved where the executable
+    // would. Otherwise the defaults - the per-user file of the application,
+    // never the one of the program running this check (inside the IDE that
+    // would be bds.exe), so left out when nobody says which executable.
+    LSources := THelpChatSettings.ConfigSources(AConfigFileName, ARegistryKey,
+      AExeFile, ABaseFolder);
+    if (Trim(AConfigFileName) <> '') and not TFile.Exists(LSources[0]) then
+      raise EHelpChatConfigError.CreateFmt(
+        'HelpChat configuration file not found: %s', [LSources[0]]);
+    for LSource in LSources do
     begin
-      // Named: that one and nothing else, resolved where the executable would.
-      LFile := Trim(AConfigFileName);
-      if TPath.IsRelativePath(LFile) then
-        LFile := TPath.GetFullPath(TPath.Combine(ABaseFolder, LFile));
-      if not TFile.Exists(LFile) then
-        raise EHelpChatConfigError.CreateFmt(
-          'HelpChat configuration file not found: %s', [LFile]);
-      LCandidates := [LFile];
-    end
-    else
-    begin
-      LCandidates := [THelpChatSettings.SharedUserConfigFile,
-        TPath.Combine(ABaseFolder, HELPCHAT_DEF_CONFIG_FILENAME)];
-      // The third file of the defaults: the per-user one, in a folder named
-      // after the executable - the application's, never the one running
-      // this check (inside the IDE that would be bds.exe).
-      if Trim(AExeFile) <> '' then
-        LCandidates := LCandidates + [TPath.Combine(TPath.Combine(TPath.GetHomePath,
-          TPath.GetFileNameWithoutExtension(AExeFile)), HELPCHAT_DEF_CONFIG_FILENAME)];
-    end;
-    for LFile in LCandidates do
-      if Result.LoadFromFile(LFile) then
+      if (Trim(AExeFile) = '') and SameText(LSource, THelpChatSettings.UserConfigFile) then
+        Continue;
+      if Result.LoadFromSource(LSource) then
       begin
-        AConfigFiles := AConfigFiles + [LFile];
-        // A file may have brought in relative paths of its own.
+        AConfigFiles := AConfigFiles + [LSource];
+        // A source may have brought in relative paths of its own.
         HelpChatExpandSettingsPaths(Result, ABaseFolder);
       end;
+    end;
   except
     Result.Free;
     raise;

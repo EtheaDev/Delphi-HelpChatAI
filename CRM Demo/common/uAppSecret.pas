@@ -112,22 +112,33 @@ const
 /// model in use is always there.</summary>
 function AppSecretKeyRequests(const ASettings: THelpChatSettings): TArray<TAppSecretKeyRequest>;
 
+/// <summary>Where the keys are written, as the activation window shows it:
+/// the configuration of the user in the registry
+/// (<c>HKCU\&lt;ARegistryKey&gt;\Configuration</c>) when the component has a
+/// <c>RegistryKey</c>, else the per-user configuration file.</summary>
+function AppSecretStorePlace(const ARegistryKey: string): string;
+
 /// <summary>Every non-empty key of AKeys (parallel to ARequests) encrypted,
-/// written to the per-user file and applied to ASettings: what the
-/// activation window hands back. A clear key lives as long as this call.</summary>
+/// written where <c>AppSecretStorePlace(ARegistryKey)</c> says and applied to
+/// ASettings: what the activation window hands back. A clear key lives as
+/// long as this call.</summary>
 procedure AppSecretActivate(const ASettings: THelpChatSettings;
-  const ARequests: TArray<TAppSecretKeyRequest>; const AKeys: TArray<string>);
+  const ARequests: TArray<TAppSecretKeyRequest>; const AKeys: TArray<string>;
+  const ARegistryKey: string = '');
 
 /// <summary>Writes AProtectedKey as <c>ApiKeyEncrypted</c> where ARequest
 /// says, in the per-user configuration file of this application
-/// (<c>%APPDATA%\&lt;exe&gt;\helpchatai.json</c>): the section of the
+/// (<c>%APPDATA%\&lt;exe&gt;\helpchatai.json</c>) - or, with a
+/// ARegistryKey, in the configuration of the user in the registry, the same
+/// JSON as a tree of keys: the section of the
 /// provider, or the entry of the model in <c>Models</c> - added to the list
 /// of that file, or, when the file has none, in a list naming the other
 /// models of the catalogue as they are. The rest of the file stays as it is,
 /// a clear <c>ApiKey</c> of the developer included: the IDE reads that one,
 /// the running application this one.</summary>
 procedure AppSecretStoreApiKey(const ASettings: THelpChatSettings;
-  const ARequest: TAppSecretKeyRequest; const AProtectedKey: string);
+  const ARequest: TAppSecretKeyRequest; const AProtectedKey: string;
+  const ARegistryKey: string = '');
 
 /// <summary>The same key into the settings in memory, as if it had just been
 /// read from the file: the next question uses it, no restart.</summary>
@@ -152,6 +163,7 @@ function AppSecret: TAppSecret;
 implementation
 
 uses
+  Winapi.Windows,
   System.Classes,
   System.Generics.Collections,
   System.IOUtils,
@@ -159,6 +171,7 @@ uses
   System.NetEncoding,
   HelpChatAI.Provider,
   HelpChatAI.Provider.OpenAI,
+  HelpChatAI.Storage.Registry,
   DCPcrypt2,
   DCPrijndael,
   DCPsha256;
@@ -526,8 +539,16 @@ begin
   end;
 end;
 
+function AppSecretStorePlace(const ARegistryKey: string): string;
+begin
+  Result := THelpChatSettings.RegistryConfigSource(False, ARegistryKey);
+  if Result = '' then
+    Result := THelpChatSettings.UserConfigFile;
+end;
+
 procedure AppSecretActivate(const ASettings: THelpChatSettings;
-  const ARequests: TArray<TAppSecretKeyRequest>; const AKeys: TArray<string>);
+  const ARequests: TArray<TAppSecretKeyRequest>; const AKeys: TArray<string>;
+  const ARegistryKey: string);
 var
   LProtected: string;
   I: Integer;
@@ -538,7 +559,7 @@ begin
       LProtected := AppSecretProtect(Trim(AKeys[I]));
       // In the section of the provider, or in the model of the catalogue
       // when it has an endpoint of its own: a key goes with its host.
-      AppSecretStoreApiKey(ASettings, ARequests[I], LProtected);
+      AppSecretStoreApiKey(ASettings, ARequests[I], LProtected, ARegistryKey);
       // What stays in memory is the encrypted one, as if it had just been
       // read from the file: the clear text lives as long as the request.
       AppSecretApplyApiKey(ASettings, ARequests[I], LProtected);
@@ -618,15 +639,23 @@ begin
 end;
 
 procedure AppSecretStoreApiKey(const ASettings: THelpChatSettings;
-  const ARequest: TAppSecretKeyRequest; const AProtectedKey: string);
+  const ARequest: TAppSecretKeyRequest; const AProtectedKey: string;
+  const ARegistryKey: string);
 var
-  LFileName: string;
+  LFileName, LRegistryKey: string;
   LRoot, LSection: TJSONObject;
   LValue: TJSONValue;
 begin
+  // The registry holds the same JSON as a tree: read it whole, change the
+  // key, write it back - the rest stays as it was.
+  LRegistryKey := ExcludeTrailingPathDelimiter(Trim(ARegistryKey));
+  if LRegistryKey <> '' then
+    LRegistryKey := LRegistryKey + '\' + HELPCHAT_REGISTRY_CONFIG_SUBKEY;
   LFileName := THelpChatSettings.UserConfigFile;
   LRoot := nil;
-  if TFile.Exists(LFileName) then
+  if LRegistryKey <> '' then
+    LRoot := HelpChatRegistryReadJSON(HKEY_CURRENT_USER, LRegistryKey)
+  else if TFile.Exists(LFileName) then
     LRoot := TJSONObject.ParseJSONValue(
       TFile.ReadAllText(LFileName, TEncoding.UTF8)) as TJSONObject;
   if LRoot = nil then
@@ -651,8 +680,13 @@ begin
       end;
       SetEncryptedKey(LSection, AProtectedKey);
     end;
-    TDirectory.CreateDirectory(TPath.GetDirectoryName(LFileName));
-    TFile.WriteAllText(LFileName, LRoot.Format(2), TEncoding.UTF8);
+    if LRegistryKey <> '' then
+      HelpChatRegistryWriteJSON(HKEY_CURRENT_USER, LRegistryKey, LRoot)
+    else
+    begin
+      TDirectory.CreateDirectory(TPath.GetDirectoryName(LFileName));
+      TFile.WriteAllText(LFileName, LRoot.Format(2), TEncoding.UTF8);
+    end;
   finally
     LRoot.Free;
   end;

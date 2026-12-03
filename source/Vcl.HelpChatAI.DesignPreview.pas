@@ -68,6 +68,7 @@ interface
 uses
   Vcl.HelpChatAI,
   HelpChatAI.Settings,
+  HelpChatAI.Storage,
   HelpChatAI.Diagnostics;
 
 /// <summary>Folder the relative paths of the active project resolve against:
@@ -285,7 +286,7 @@ function DesignSettings(const AChat: TVclHelpChatAI; const ABaseFolder: string;
   out AConfigFiles: TArray<string>): THelpChatSettings;
 begin
   Result := HelpChatSettingsForFolder(AChat.Settings, ABaseFolder,
-    AChat.ConfigFileName, AConfigFiles, HelpChatDesignExeFile);
+    AChat.ConfigFileName, AConfigFiles, HelpChatDesignExeFile, AChat.RegistryKey);
 end;
 
 function HelpChatDesignEnsureWebView2Loader(const ABaseFolder: string; out AFrom: string): Boolean;
@@ -669,6 +670,9 @@ begin
     LClone.PdfStyleSheet := HelpChatFileInFolder(LClone.PdfStyleSheet, LBaseFolder);
     LClone.PdfHeaderFile := HelpChatFileInFolder(LClone.PdfHeaderFile, LBaseFolder);
     LClone.PdfFooterFile := HelpChatFileInFolder(LClone.PdfFooterFile, LBaseFolder);
+    // The state and the place of the window go to the files of the preview,
+    // next to its conversation: never into the registry of the application.
+    LClone.StateStorage := hstFile;
     // The settings the application would read in the folder of the project,
     // assigned, not shared: the copy keeps settings of its own. Assign has
     // already put the Profile on the copy, which these settings then take.

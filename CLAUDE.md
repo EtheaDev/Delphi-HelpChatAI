@@ -1666,6 +1666,32 @@ the edit on every version, not on the one that happens to be open.
   the FMX bounds are not VCL pixels): kept in memory only, a restart or a package loaded
   again forgot them. Restoring a placement never raises, and never puts the window on a
   monitor that is gone (`MakeFullyVisible` in the VCL, `OnADisplay` in FireMonkey).
+- **Where it is kept is a storage, and the text is always the JSON of the files.** (2.5)
+  `IHelpChatStorage` (`HelpChatAI.Storage`: `Handles`, `Read`, `Write`, `Delete` by kind -
+  conversation, state, UI - profile and key) decides only *where*: what a storage does not
+  take goes to the files of before (`THelpChatFileStorage`, which every engine, component and
+  the remote server build with today's names). `Settings.Storage` (code only, copied by
+  `Assign`) wins; else `StateStorage = hstRegistry` on the components (published, with
+  `RegistryKey`) makes a `THelpChatRegistryStorage` on HKCU for state and UI only - the
+  conversation stays in its file. `THelpChatRemoteServer.StorageProvider` is the same
+  contract for the conversations of the server. Called on workers, HTTP threads and the
+  sweeper: thread-safe, and every caller catches and logs. **The configuration may be a tree
+  of keys** (`HelpChatAI.Storage.Registry`, Windows only, 64-bit view): `RegistryKey` adds
+  `HKCU\<key>\Configuration` after the application file and `HKLM\<key>\Configuration`
+  last, so the machine wins over everything (a Terminal Server configured once, the keys
+  encrypted with `ApiKeyEncrypted`); with a named `ConfigFileName`: that file, then HKLM.
+  The order lives once, in `THelpChatSettings.ConfigSources`, which `LoadConfiguration` and
+  `HelpChatSettingsForFolder` both read; a source is a path or `HKCU\...`/`HKLM\...`
+  (`ReadConfigSourceText`). Mapping: REG_SZ string (EXPAND_SZ expanded), DWORD/QWORD number
+  or boolean, MULTI_SZ array of strings, a sub-key a section, `Models` one sub-key per
+  model (numeric names in order) and a sub-key with nothing but `Name` a bare name. Tests
+  point `HelpChatRegistryMachineRoot` at a key of the user. The configuration editor lists
+  the two keys as sources (`cfkUserRegistry`, `cfkMachineRegistry`, from `FilesFor(...,
+  ARegistryKey)`) and saves one with `HelpChatRegistryUpdateJSON` against the tree read at
+  `Reload` (`FLoaded`): only what changed is written, what was taken away removed, and a
+  value it cannot show (`REG_BINARY`, an untouched `REG_EXPAND_SZ`) left alone. The CRM demo uses both
+  (`Software\Ethea\HelpChatAI\CRMDemo\VCL`/`FMX`), and its activation window writes the
+  key there (`AppSecretStorePlace`).
 - **Defaults live once** in `HelpChatAI.Settings` constants (`HELPCHAT_DEF_*`). Settings also
   load/save as JSON (`helpchatai.json`: app file next to the exe, then per-user file in
   `%APPDATA%\<Exe>`); a new property must be added to `Assign`, `LoadFromJSON`, `SaveToJSON`

@@ -254,7 +254,7 @@ begin
   Result := Result + [THelpChatIssue.Create(hikInfo, 'Project folder', LBaseFolder)];
   try
     LSettings := HelpChatSettingsForFolder(AChat.Settings, LBaseFolder,
-      AChat.ConfigFileName, LConfigFiles, DesignExeFile);
+      AChat.ConfigFileName, LConfigFiles, DesignExeFile, AChat.RegistryKey);
   except
     // A configuration that was asked for and is not there is an error the
     // developer has to see, not an exception out of a check.
@@ -305,7 +305,7 @@ begin
   end;
   try
     LSettings := HelpChatSettingsForFolder(AChat.Settings, LBaseFolder,
-      AChat.ConfigFileName, LConfigFiles, DesignExeFile);
+      AChat.ConfigFileName, LConfigFiles, DesignExeFile, AChat.RegistryKey);
   except
     on E: Exception do
     begin
@@ -417,7 +417,7 @@ begin
     Exit;
   end;
   LSettings := HelpChatSettingsForFolder(AChat.Settings, LBaseFolder,
-    AChat.ConfigFileName, LConfigFiles, DesignExeFile);
+    AChat.ConfigFileName, LConfigFiles, DesignExeFile, AChat.RegistryKey);
   try
     // A conversation of this project, not the one of bds.exe that every
     // preview of every project would share.

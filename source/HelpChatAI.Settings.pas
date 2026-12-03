@@ -47,7 +47,8 @@ uses
   HelpChatAI.Log,
   HelpChatAI.Attachments,
   HelpChatAI.Pdf,
-  HelpChatAI.DocIndex;
+  HelpChatAI.DocIndex,
+  HelpChatAI.Storage;
 
 const
   HELPCHAT_DEF_PROVIDER = 'stub';
@@ -818,6 +819,7 @@ type
     FPromptSender: TObject;
     FOnSearchDocs: THelpChatSearchDocsEvent;
     FSearchSender: TObject;
+    FStorage: IHelpChatStorage;
     FSearchRanking: THelpChatSearchRankings;
     FLogLevel: THelpChatLogLevel;
     FShowContext: THelpChatContextPosition;
@@ -923,6 +925,14 @@ type
     property OnSearchDocs: THelpChatSearchDocsEvent read FOnSearchDocs write FOnSearchDocs;
     /// <summary>What the search handler sees as <c>Sender</c>.</summary>
     property SearchSender: TObject read FSearchSender;
+    /// <summary>Where what the assistant remembers is kept - the conversation,
+    /// the state (model and language picked), the UI state - for the kinds
+    /// it <c>Handles</c>; nil, and every kind it does not take, go to the
+    /// files as before. Assigned in code (a component sets one for
+    /// <c>StateStorage = hstRegistry</c>), never read from or written to a
+    /// file, and copied by <c>Assign</c>: what reads it is the engine,
+    /// which works on a copy. It is called from several threads.</summary>
+    property Storage: IHelpChatStorage read FStorage write FStorage;
 
     /// <summary>The first sentence of the prompt: <c>IdentityRule</c> with
     /// the name of the assistant (and now, for a rule written when it still
@@ -1092,7 +1102,42 @@ type
     /// Naming a file that is not there raises <c>EHelpChatConfigError</c>:
     /// asking for a configuration and silently running without it is how an
     /// application ships with the wrong settings and nobody notices.</summary>
-    function LoadConfiguration(const AFileName: string): TArray<string>;
+    function LoadConfiguration(const AFileName: string): TArray<string>; overload;
+    /// <summary>The same, with the registry of Windows under ARegistryKey
+    /// (<c>Software\Ethea\CRM\HelpChatAI</c>; empty = none, as before):
+    /// <c>HKCU\&lt;Key&gt;\Configuration</c> before the per-user file - and
+    /// not at all when AFileName names one, which is the whole configuration
+    /// of the user - and <c>HKLM\&lt;Key&gt;\Configuration</c> last of all,
+    /// so that what an administrator writes there wins over every file and
+    /// over the user (a Terminal Server configured in one place). The
+    /// sources read are returned as their paths ("HKLM\Software\...").
+    /// Elsewhere than Windows the key is ignored.</summary>
+    function LoadConfiguration(const AFileName, ARegistryKey: string): TArray<string>; overload;
+    /// <summary>The sources <c>LoadConfiguration</c> reads, in order, whether
+    /// they exist or not: file names and registry paths
+    /// (<see cref="RegistryConfigSource" />). AExeFile is the executable whose
+    /// per-user file is meant (empty = this one); AAppFolder the folder of
+    /// the application file (empty = the folder of AExeFile). A named file
+    /// that is relative is resolved against that folder.</summary>
+    class function ConfigSources(const AFileName, ARegistryKey: string;
+      const AExeFile: string = ''; const AAppFolder: string = ''): TArray<string>; static;
+    /// <summary>The registry path of the configuration under ARegistryKey:
+    /// <c>HKCU\&lt;Key&gt;\Configuration</c>, or <c>HKLM\...</c> with
+    /// AMachine. Empty when the key is empty, and elsewhere than
+    /// Windows.</summary>
+    class function RegistryConfigSource(const AMachine: Boolean;
+      const ARegistryKey: string): string; static;
+    /// <summary>True when ASource is a registry path ("HKCU\..." or
+    /// "HKLM\...") rather than a file name.</summary>
+    class function IsRegistrySource(const ASource: string): Boolean; static;
+    /// <summary>The JSON of a source: the text of a file
+    /// (<see cref="ReadConfigText" />) or the tree of a registry path as JSON;
+    /// empty when there is nothing there.</summary>
+    class function ReadConfigSourceText(const ASource: string): string; static;
+    /// <summary>Merges a source - a file or a registry path - into these
+    /// settings. False when there is nothing there; raises
+    /// EHelpChatConfigError, naming the source, when it is malformed.</summary>
+    function LoadFromSource(const ASource: string): Boolean;
     /// <summary>helpchatai.json in the per-user HelpChatAI folder (%APPDATA%\HelpChatAI):
     /// settings shared by every HelpChat application of this user, typically the
     /// API key alone. Lowest priority.</summary>
@@ -1306,6 +1351,14 @@ function HelpChatResolveSecret(const AOwner: THelpChatSettings;
 /// (%APPDATA%\&lt;ExeName&gt; on Windows), created on demand.</summary>
 function HelpChatAppDataFolder: string;
 
+/// <summary>The storage a component builds for its <c>StateStorage</c>: nil
+/// for <c>hstFile</c> (the files, as before), the registry of the user under
+/// ARegistryKey for <c>hstRegistry</c> - the state and the UI state, never
+/// the conversation. <c>hstRegistry</c> with no key raises
+/// EHelpChatConfigError; elsewhere than Windows it is nil, the files.</summary>
+function HelpChatCreateStateStorage(const AStorage: THelpChatStateStorage;
+  const ARegistryKey: string): IHelpChatStorage;
+
 /// <summary>How a provider is called when nothing else names it: Claude,
 /// OpenAI, Gemini, else the registered name.</summary>
 function HelpChatProviderDisplayName(const AProvider: string): string;
@@ -1322,6 +1375,10 @@ function HelpChatRuleIssue(const ARule: string; const ACount: Integer): string;
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows,
+  HelpChatAI.Storage.Registry,
+  {$ENDIF}
   System.Character,
   System.IOUtils,
   System.StrUtils,
@@ -1453,6 +1510,9 @@ begin
   LValue := JsonFind(AObject, AName);
   if LValue is TJSONBool then
     Result := TJSONBool(LValue).AsBoolean
+  // A REG_DWORD of the registry is a number: 0 or not.
+  else if LValue is TJSONNumber then
+    Result := LValue.Value <> '0'
   else if (LValue is TJSONString) and TryStrToBool(LValue.Value, Result) then
     Exit
   else
@@ -1532,6 +1592,20 @@ begin
   Result := TJSONArray.Create;
   for L in HelpChatLanguageList(ALanguages) do
     Result.Add(HelpChatLanguageCode(L));
+end;
+
+function HelpChatCreateStateStorage(const AStorage: THelpChatStateStorage;
+  const ARegistryKey: string): IHelpChatStorage;
+begin
+  Result := nil;
+  if AStorage <> hstRegistry then
+    Exit;
+  if Trim(ARegistryKey) = '' then
+    raise EHelpChatConfigError.Create('StateStorage is hstRegistry, but RegistryKey ' +
+      'names no key of the registry');
+  {$IFDEF MSWINDOWS}
+  Result := THelpChatRegistryStorage.Create(HKEY_CURRENT_USER, Trim(ARegistryKey));
+  {$ENDIF}
 end;
 
 function HelpChatAppDataFolder: string;
@@ -2779,6 +2853,7 @@ begin
       FPromptSender := LSource.FPromptSender;
       FOnSearchDocs := LSource.FOnSearchDocs;
       FSearchSender := LSource.FSearchSender;
+      FStorage := LSource.FStorage;
       FProvider := LSource.FProvider;
       FConfiguredProvider := LSource.FConfiguredProvider;
       FProviderFromModel := LSource.FProviderFromModel;
@@ -3273,6 +3348,131 @@ end;
 class function THelpChatSettings.UserConfigFile: string;
 begin
   Result := TPath.Combine(HelpChatAppDataFolder, HELPCHAT_DEF_CONFIG_FILENAME);
+end;
+
+class function THelpChatSettings.RegistryConfigSource(const AMachine: Boolean;
+  const ARegistryKey: string): string;
+var
+  LKey: string;
+begin
+  Result := '';
+  {$IFDEF MSWINDOWS}
+  LKey := ExcludeTrailingPathDelimiter(Trim(ARegistryKey));
+  if LKey = '' then
+    Exit;
+  if AMachine then
+    Result := 'HKLM\'
+  else
+    Result := 'HKCU\';
+  Result := Result + LKey + '\' + HELPCHAT_REGISTRY_CONFIG_SUBKEY;
+  {$ELSE}
+  LKey := ARegistryKey;
+  {$ENDIF}
+end;
+
+class function THelpChatSettings.IsRegistrySource(const ASource: string): Boolean;
+begin
+  Result := ASource.StartsWith('HKCU\', True) or ASource.StartsWith('HKLM\', True);
+end;
+
+class function THelpChatSettings.ReadConfigSourceText(const ASource: string): string;
+{$IFDEF MSWINDOWS}
+var
+  LRoot: HKEY;
+  LObject: TJSONObject;
+{$ENDIF}
+begin
+  if not IsRegistrySource(ASource) then
+    Exit(ReadConfigText(ASource));
+  Result := '';
+  {$IFDEF MSWINDOWS}
+  if ASource.StartsWith('HKLM\', True) then
+    LRoot := HelpChatRegistryMachineRoot
+  else
+    LRoot := HKEY_CURRENT_USER;
+  LObject := HelpChatRegistryReadJSON(LRoot, ASource.Substring(5));
+  try
+    if Assigned(LObject) and (LObject.Count > 0) then
+      Result := LObject.ToJSON;
+  finally
+    LObject.Free;
+  end;
+  {$ENDIF}
+end;
+
+function THelpChatSettings.LoadFromSource(const ASource: string): Boolean;
+var
+  LText: string;
+begin
+  if not IsRegistrySource(ASource) then
+    Exit(LoadFromFile(ASource));
+  LText := ReadConfigSourceText(ASource);
+  Result := LText <> '';
+  if not Result then
+    Exit;
+  try
+    // The same rules as a file: the root, then the profile on top.
+    LoadFromJSON(LText);
+  except
+    on E: EHelpChatConfigError do
+      raise EHelpChatConfigError.CreateFmt('%s (%s)', [E.Message, ASource]);
+  end;
+end;
+
+class function THelpChatSettings.ConfigSources(const AFileName, ARegistryKey,
+  AExeFile, AAppFolder: string): TArray<string>;
+var
+  LFile, LFolder, LExe, LUser, LMachine: string;
+begin
+  LExe := AExeFile;
+  if LExe = '' then
+    LExe := ParamStr(0);
+  LFolder := AAppFolder;
+  if LFolder = '' then
+    LFolder := TPath.GetDirectoryName(LExe);
+  LUser := RegistryConfigSource(False, ARegistryKey);
+  LMachine := RegistryConfigSource(True, ARegistryKey);
+  LFile := Trim(AFileName);
+  if LFile <> '' then
+  begin
+    // Named: that file is the whole configuration of the user.
+    if TPath.IsRelativePath(LFile) then
+      LFile := TPath.GetFullPath(TPath.Combine(LFolder, LFile));
+    Result := [LFile];
+  end
+  else
+  begin
+    // The defaults, with the user's registry in front of the per-user file.
+    Result := [SharedUserConfigFile, TPath.Combine(LFolder, HELPCHAT_DEF_CONFIG_FILENAME)];
+    if LUser <> '' then
+      Result := Result + [LUser];
+    if AExeFile = '' then
+      Result := Result + [UserConfigFile]
+    else
+      Result := Result + [TPath.Combine(TPath.Combine(TPath.GetHomePath,
+        TPath.GetFileNameWithoutExtension(AExeFile)), HELPCHAT_DEF_CONFIG_FILENAME)];
+  end;
+  // The machine last: a policy, which nothing of the user overrides.
+  if LMachine <> '' then
+    Result := Result + [LMachine];
+end;
+
+function THelpChatSettings.LoadConfiguration(const AFileName, ARegistryKey: string): TArray<string>;
+var
+  LSources: TArray<string>;
+  LSource: string;
+begin
+  if Trim(ARegistryKey) = '' then
+    Exit(LoadConfiguration(AFileName));
+  LSources := ConfigSources(AFileName, ARegistryKey);
+  // A named file that is not there is an error, as without the registry.
+  if (Trim(AFileName) <> '') and not TFile.Exists(LSources[0]) then
+    raise EHelpChatConfigError.CreateFmt(
+      'HelpChat configuration file not found: %s', [LSources[0]]);
+  Result := nil;
+  for LSource in LSources do
+    if LoadFromSource(LSource) then
+      Result := Result + [LSource];
 end;
 
 function THelpChatSettings.LoadConfiguration(const AFileName: string): TArray<string>;

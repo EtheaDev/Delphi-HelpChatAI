@@ -4115,6 +4115,8 @@ object MainFormFmx: TMainFormFmx
     EnabledCommands = [hccHelp, hccWho, hccUse, hccLang, hccRetry, hccSearch, hccDoc, hccPages, hccContext, hccActions, hccSkills, hccCheck, hccStats, hccClear, hccPdf, hccCopy, hccAttach, hccPrompt, hccRun]
     BubbleStayOnTop = True
     ImageName = 'AIAssistant_Female'
+    RegistryKey = 'Software\Ethea\HelpChatAI\CRMDemo\FMX'
+    StateStorage = hstRegistry
     OnDecryptSecret = HelpChatDecryptSecret
     OnGetContext = HelpChatGetContext
     OnModelChanged = HelpChatModelChanged

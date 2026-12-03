@@ -77,6 +77,7 @@ uses
   IdCustomHTTPServer,
   HelpChatAI.Types,
   HelpChatAI.Settings,
+  HelpChatAI.Storage,
   HelpChatAI.Engine,
   HelpChatAI.Panel,
   HelpChatAI.Server;
@@ -220,6 +221,7 @@ type
     FAppKeys: TStringList;
     FStorage: THelpChatSessionStorage;
     FSessionFolder: string;
+    FStorageProvider: IHelpChatStorage;
     FIdleSeconds: Integer;
     FMaxSessions: Integer;
     FClientActions: Boolean;
@@ -364,6 +366,21 @@ type
     property Storage: THelpChatSessionStorage read FStorage write FStorage default hssMemory;
     /// <summary>Folder of the conversation files when Storage is hssDisk.</summary>
     property SessionFolder: string read FSessionFolder write FSessionFolder;
+    /// <summary>Where the conversations are kept when it takes them
+    /// (<c>Handles(hskConversation)</c>): a database, a service - whatever
+    /// the application implements. Assigned, it replaces <c>Storage</c> and
+    /// <c>SessionFolder</c>; the same rules hold (only conversations keyed
+    /// by user, written when the last session on them ends, read when the
+    /// user returns), with the profile and the conversation key as the
+    /// address. Called from HTTP threads and from the sweeper: it must be
+    /// thread-safe. Set it before <c>Start</c>.</summary>
+    property StorageProvider: IHelpChatStorage read FStorageProvider write FStorageProvider;
+    /// <summary>True when the conversations survive their last session: a
+    /// <c>StorageProvider</c> that takes them, or <c>Storage = hssDisk</c>.</summary>
+    function Persists: Boolean;
+    /// <summary>Where the conversations are kept: the provider, or the files
+    /// of <c>SessionFolder</c>.</summary>
+    function ConversationStorage: IHelpChatStorage;
     /// <summary>A session untouched for this long is ended (0 = never).</summary>
     property IdleMinutes: Integer read GetIdleMinutes write SetIdleMinutes default HELPCHAT_REMOTE_DEF_IDLE_MINUTES;
     /// <summary>The same limit in seconds, which is how it is kept.</summary>
@@ -574,7 +591,8 @@ begin
     raise EHelpChatError.Create('HelpChat server: no application key configured. ' +
       'Add at least one key ("Keys" in the configuration file): without it any ' +
       'client on the network could use your model budget.');
-  if FStorage = hssDisk then
+  if (FStorage = hssDisk) and not (Assigned(FStorageProvider) and
+     FStorageProvider.Handles(hskConversation)) then
     TDirectory.CreateDirectory(FSessionFolder);
   inherited Start;
   FSweeper := THelpChatSessionSweeper.Create(Self);
@@ -583,7 +601,10 @@ begin
   // user it names.
   if not Assigned(FOnAuthenticate) then
     Log('no OnAuthenticate handler: the user a client declares is taken on trust');
-  if FStorage = hssDisk then
+  if Assigned(FStorageProvider) and FStorageProvider.Handles(hskConversation) then
+    Log('listening on %s:%d (%d application key(s), conversations in the storage ' +
+      'of the application)', [BindIP, BoundPort, FAppKeys.Count])
+  else if FStorage = hssDisk then
     Log('listening on %s:%d (%d application key(s), conversations in %s)',
       [BindIP, BoundPort, FAppKeys.Count, FSessionFolder])
   else
@@ -640,7 +661,7 @@ begin
   // listener has stopped, so no request holds a session any more.
   FLock.Enter;
   try
-    if FStorage = hssDisk then
+    if Persists then
       for LSession in FSessions.Values do
         SaveConversation(LSession);
     FSessions.Clear;
@@ -691,16 +712,36 @@ begin
       HelpChatKeyToFileName(LowerCase(AProfile) + ':' + AConversationKey));
 end;
 
+function THelpChatRemoteServer.Persists: Boolean;
+begin
+  Result := (Assigned(FStorageProvider) and FStorageProvider.Handles(hskConversation)) or
+    (FStorage = hssDisk);
+end;
+
+function THelpChatRemoteServer.ConversationStorage: IHelpChatStorage;
+begin
+  if Assigned(FStorageProvider) and FStorageProvider.Handles(hskConversation) then
+    Exit(FStorageProvider);
+  Result := THelpChatFileStorage.Create(
+    function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    begin
+      Result := ConversationFile(AProfile, AKey);
+    end, [hskConversation]);
+end;
+
 procedure THelpChatRemoteServer.LoadConversation(const AEngine: THelpChatEngine;
   const AProfile, AConversationKey: string);
+var
+  LText: string;
 begin
   // Only when nothing is in memory for that key: a second device of the same
   // user joins the live conversation instead of reloading an older copy.
-  if (FStorage <> hssDisk) or (AEngine.Store.Count(AConversationKey) > 0) then
+  if not Persists or (AEngine.Store.Count(AConversationKey) > 0) then
     Exit;
   try
-    AEngine.Store.LoadFromFile(AConversationKey, ConversationFile(AProfile, AConversationKey),
-      AEngine.Settings.ConversationMaxAgeDays);
+    if ConversationStorage.Read(hskConversation, AProfile, AConversationKey, LText) and
+       (LText <> '') then
+      AEngine.Store.FromJSON(AConversationKey, LText, AEngine.Settings.ConversationMaxAgeDays);
   except
     on E: Exception do
       Log('cannot read the conversation %s: %s', [AConversationKey, E.Message]);
@@ -709,7 +750,7 @@ end;
 
 procedure THelpChatRemoteServer.SaveConversation(const ASession: THelpChatServerSession);
 begin
-  if FStorage <> hssDisk then
+  if not Persists then
     Exit;
   // The conversation of an anonymous session is keyed by the session: no
   // later one can ask for it, and its file would stay in the folder for
@@ -717,8 +758,8 @@ begin
   if ASession.ConversationKey = HELPCHAT_KEY_SESSION_PREFIX + ASession.Id then
     Exit;
   try
-    EngineOf(ASession).Store.SaveToFile(ASession.ConversationKey,
-      ConversationFile(ASession.Profile, ASession.ConversationKey));
+    ConversationStorage.Write(hskConversation, ASession.Profile, ASession.ConversationKey,
+      EngineOf(ASession).Store.ToJSON(ASession.ConversationKey));
   except
     on E: Exception do
       Log('cannot write the conversation %s: %s', [ASession.ConversationKey, E.Message]);

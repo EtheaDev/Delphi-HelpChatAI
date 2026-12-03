@@ -173,6 +173,29 @@ in the order it reads them, beside the prompt they build), **Models**, **Profile
 **Documents** (the PDF). It edits keys in their clear node only, and never puts one in the form
 file. The VCL and FireMonkey editors are two native views over one controller.
 
+### Where it keeps its data: files or the registry
+
+By default the component keeps the conversation, the choices of the user (model, language) and
+the place of its window and bubble in files under `%APPDATA%`, and reads its configuration from
+`helpchatai.json` files. Two properties change that, on both components; both default to
+what was there before, so an existing application changes nothing until it sets them:
+
+- **`RegistryKey`** (empty by default: no registry) - set to `Software\MyCompany\MyApp`, it also reads the configuration from the registry,
+  as a tree of keys that mirrors the JSON (`...\Configuration\Claude\ApiKeyEncrypted`,
+  `...\Configuration\Profiles\Orders\AssistantName`). `HKEY_CURRENT_USER` comes after the file
+  of the application, `HKEY_LOCAL_MACHINE` last and **wins over everything**: on a Terminal
+  Server the keys are configured once, for every user, encrypted as in a file. The
+  configuration editor lists both keys next to the files, shows which values they set and
+  saves only what you changed (the machine's needs the IDE run as administrator).
+- **`StateStorage`** is **`hstFile`** by default: the choices of the user and the UI state stay
+  in `helpchatai-state.json` and `helpchatai-ui.json`, as before. Set to **`hstRegistry`**, they
+  go to `HKEY_CURRENT_USER\<RegistryKey>\State` and `\Ui` instead (it needs `RegistryKey`, or
+  activation raises `EHelpChatConfigError`); the conversation stays in its file either way.
+
+Anything else - a database, a service - is an `IHelpChatStorage` assigned to `Settings.Storage`
+in code (or to `StorageProvider` on the HelpChatAI server): it keeps the kinds it takes, the
+files keep the rest. The CRM demos use the registry.
+
 ### Commands
 
 A line that starts with `/` in the question box is a command, answered without the model:
@@ -296,6 +319,12 @@ Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue
 ```
 
 ## Release Notes ##
+
+3 Dec 2026: ver. 2.5.0
+- `RegistryKey` on both components: the configuration read from the registry too, as a tree of keys - `HKEY_CURRENT_USER` after the application file, `HKEY_LOCAL_MACHINE` last, winning over everything (one configuration for every user of a Terminal Server); the configuration editor shows and edits both keys
+- `StateStorage` (default `hstFile`, as before) set to `hstRegistry`: the model and the language the user picked and the place of the window and the bubble kept in `HKEY_CURRENT_USER` instead of files
+- `IHelpChatStorage`: where the conversation, the state and the UI state are kept, assigned in code (`Settings.Storage`, `StorageProvider` on the remote server); what it does not take stays in the files
+- CRM demos: configuration, state and the encrypted key under `HKEY_CURRENT_USER\Software\Ethea\HelpChatAI\CRMDemo`
 
 2 Dec 2026: ver. 2.4.0
 - VCL skills, `commands`: the buttons and the navigators of a third-party library are taught with `RegisterHelpChatVclCommandAdapter` (`THelpChatVclCommandAdapter`), as fields already were. A navigator says what each button does (`THelpChatNavigateKind`) and gets the rules of a `TDBNavigator`: nothing that moves, inserts or reloads while a record is being edited, and a post is a save. An application that registers nothing lists the buttons it listed before

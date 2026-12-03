@@ -4,9 +4,10 @@
 
 In `w10crmdemo.sdb`, in your **Documents** folder. It is a SQLite database encrypted with
 AES-256, and it is the only thing the CRM itself writes — there is no settings file and no
-registry key. The assistant keeps its own files apart, under `%APPDATA%` in a folder named
-after the program: the conversation, the model and the language you picked, and the encrypted
-key.
+registry key. The assistant keeps its own data apart: the conversation in a file under
+`%APPDATA%`, in a folder named after the program; the model and the language you picked, the
+place of its window and the encrypted key in the registry of your user, under
+`HKEY_CURRENT_USER\Software\Ethea\HelpChatAI\CRMDemo`.
 
 ## How do I start over with the sample data?
 
@@ -64,8 +65,8 @@ FireDAC's own format, meant to be read back by this application.
 ## Does the assistant need an internet connection?
 
 Yes, and an API key: it uses Anthropic's Claude, or another model the configuration offers.
-The first time, the application asks you for the key; you can also put it in
-`helpchatai.json` under `%APPDATA%\HelpChatAI`. Only a model running on this computer needs
+The first time, the application asks you for the key and keeps it, encrypted, in the
+registry; you can also put it in `helpchatai.json` under `%APPDATA%\HelpChatAI`. Only a model running on this computer needs
 neither. Without a key the assistant opens and says the key is missing, and the
 rest of the application works exactly as before — see
 [Asking the assistant](Assistant.md).

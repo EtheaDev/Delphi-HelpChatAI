@@ -306,6 +306,27 @@ the chat in the light or the dark theme), <strong>Settings</strong>, <strong>Pro
 in the order it reads them, beside the prompt they build), <strong>Models</strong>, <strong>Profiles</strong> and
 <strong>Documents</strong> (the PDF). It edits keys in their clear node only, and never puts one in the form
 file. The VCL and FireMonkey editors are two native views over one controller.</p>
+<h3 id="where-it-keeps-its-data-files-or-the-registry">Where it keeps its data: files or the registry</h3>
+<p>By default the component keeps the conversation, the choices of the user (model, language) and
+the place of its window and bubble in files under <code>%APPDATA%</code>, and reads its configuration from
+<code>helpchatai.json</code> files. Two properties change that, on both components; both default to
+what was there before, so an existing application changes nothing until it sets them:</p>
+<ul>
+<li><strong><code>RegistryKey</code></strong> (empty by default: no registry) - set to <code>Software\MyCompany\MyApp</code>, it also reads the configuration from the registry,
+as a tree of keys that mirrors the JSON (<code>...\Configuration\Claude\ApiKeyEncrypted</code>,
+<code>...\Configuration\Profiles\Orders\AssistantName</code>). <code>HKEY_CURRENT_USER</code> comes after the file
+of the application, <code>HKEY_LOCAL_MACHINE</code> last and <strong>wins over everything</strong>: on a Terminal
+Server the keys are configured once, for every user, encrypted as in a file. The
+configuration editor lists both keys next to the files, shows which values they set and
+saves only what you changed (the machine's needs the IDE run as administrator).</li>
+<li><strong><code>StateStorage</code></strong> is <strong><code>hstFile</code></strong> by default: the choices of the user and the UI state stay
+in <code>helpchatai-state.json</code> and <code>helpchatai-ui.json</code>, as before. Set to <strong><code>hstRegistry</code></strong>, they
+go to <code>HKEY_CURRENT_USER\&lt;RegistryKey&gt;\State</code> and <code>\Ui</code> instead (it needs <code>RegistryKey</code>, or
+activation raises <code>EHelpChatConfigError</code>); the conversation stays in its file either way.</li>
+</ul>
+<p>Anything else - a database, a service - is an <code>IHelpChatStorage</code> assigned to <code>Settings.Storage</code>
+in code (or to <code>StorageProvider</code> on the HelpChatAI server): it keeps the kinds it takes, the
+files keep the rest. The CRM demos use the registry.</p>
 <h3 id="commands">Commands</h3>
 <p>A line that starts with <code>/</code> in the question box is a command, answered without the model:
 <code>/who</code> (assistant, model, provider, endpoint), <code>/use name</code> and <code>/retry [name]</code> (switch, ask
@@ -481,6 +502,13 @@ document - the last two of which write a real PDF with the WebView2 runtime of t
 and skip themselves where there is none.</p>
 <pre style="background-color:#FFFFFF;color:#000000;"><code>Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue</code></pre>
 <h2 id="release-notes">Release Notes</h2>
+<p>3 Dec 2026: ver. 2.5.0</p>
+<ul>
+<li><code>RegistryKey</code> on both components: the configuration read from the registry too, as a tree of keys - <code>HKEY_CURRENT_USER</code> after the application file, <code>HKEY_LOCAL_MACHINE</code> last, winning over everything (one configuration for every user of a Terminal Server); the configuration editor shows and edits both keys</li>
+<li><code>StateStorage</code> (default <code>hstFile</code>, as before) set to <code>hstRegistry</code>: the model and the language the user picked and the place of the window and the bubble kept in <code>HKEY_CURRENT_USER</code> instead of files</li>
+<li><code>IHelpChatStorage</code>: where the conversation, the state and the UI state are kept, assigned in code (<code>Settings.Storage</code>, <code>StorageProvider</code> on the remote server); what it does not take stays in the files</li>
+<li>CRM demos: configuration, state and the encrypted key under <code>HKEY_CURRENT_USER\Software\Ethea\HelpChatAI\CRMDemo</code></li>
+</ul>
 <p>2 Dec 2026: ver. 2.4.0</p>
 <ul>
 <li>VCL skills, <code>commands</code>: the buttons and the navigators of a third-party library are taught with <code>RegisterHelpChatVclCommandAdapter</code> (<code>THelpChatVclCommandAdapter</code>), as fields already were. A navigator says what each button does (<code>THelpChatNavigateKind</code>) and gets the rules of a <code>TDBNavigator</code>: nothing that moves, inserts or reloads while a record is being edited, and a post is a save. An application that registers nothing lists the buttons it listed before</li>

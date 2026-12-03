@@ -461,12 +461,12 @@ begin
     // use in bold: while at it, the user registers the others too.
     LRequests := AppSecretKeyRequests(HelpChat.RunSettings);
     if not TLicenseActivationForm.Execute(LRequests,
-      THelpChatSettings.UserConfigFile, LKeys) then
+      AppSecretStorePlace(HelpChat.RegistryKey), LKeys) then
       Exit;
     // Encrypted, into the section of the provider or into the model of the
     // catalogue when it has an endpoint of its own, and applied at once:
     // what stays in memory is the encrypted one.
-    AppSecretActivate(HelpChat.RunSettings, LRequests, LKeys);
+    AppSecretActivate(HelpChat.RunSettings, LRequests, LKeys, HelpChat.RegistryKey);
     for I := 0 to High(LKeys) do
       LKeys[I] := '';
     // The model in use still has no key, but the user registered another

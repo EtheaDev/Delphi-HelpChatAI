@@ -88,6 +88,7 @@ uses
   HelpChatAI.Types,
   HelpChatAI.Messages,
   HelpChatAI.Settings,
+  HelpChatAI.Storage,
   HelpChatAI.Log,
   HelpChatAI.Theme,
   HelpChatAI.Commands,
@@ -240,6 +241,10 @@ type
     FHandleDestroyId: Integer;
     FHandleCreateId: Integer;
     FConfigFileName: TFileName;
+    FRegistryKey: string;
+    FStateStorage: THelpChatStateStorage;
+    /// <summary>True when Settings.Storage is the one StateStorage built.</summary>
+    FOwnsStorage: Boolean;
     FPdfStyleSheet: TFileName;
     FPanelStyleSheet: TFileName;
     FPanelCss: string;
@@ -458,6 +463,12 @@ type
     /// profile, so two assistants do not open over each other; two components
     /// of the same profile share it.</summary>
     function UiStateFile: string;
+    /// <summary>Where the UI state is kept: <c>Settings.Storage</c> when it
+    /// takes it, else the file of <c>UiStateFile</c>.</summary>
+    function UiStorage: IHelpChatStorage;
+    /// <summary>Builds the storage of <c>StateStorage</c> into the settings,
+    /// unless the application assigned one of its own.</summary>
+    procedure ApplyStateStorage;
     procedure SavePanelBounds;
     /// <summary>False when nothing was saved, the file cannot be read or the
     /// size in it is not a usable one.</summary>
@@ -833,6 +844,25 @@ type
     /// activation: an application that asked for a configuration must not
     /// run without it.</summary>
     property ConfigFileName: TFileName read FConfigFileName write FConfigFileName;
+    /// <summary>A key of the registry of Windows, relative to the root
+    /// (<c>Software\Ethea\CRM\HelpChatAI</c>). Empty, the default, the
+    /// registry is not used. Named, the configuration is read from its
+    /// <c>Configuration</c> sub-key too, as a tree of keys and values: in
+    /// HKCU before the per-user file (not when <c>ConfigFileName</c> names a
+    /// file), and in HKLM last of all, so that what an administrator writes
+    /// there wins over every file - a Terminal Server configured in one
+    /// place. With <c>StateStorage = hstRegistry</c> it is also where the
+    /// state and the UI state are kept, under HKCU.</summary>
+    property RegistryKey: string read FRegistryKey write FRegistryKey;
+    /// <summary>Where the model and the language the user picked, and the
+    /// place of the window and of the bubble, are kept: files in the folder
+    /// of the application data (<c>hstFile</c>, the default), or the
+    /// registry of the user under <c>RegistryKey</c> (<c>hstRegistry</c>).
+    /// The conversation stays in its file: an <c>IHelpChatStorage</c>
+    /// assigned to <c>Settings.Storage</c> in code, before <c>Active</c>,
+    /// wins over this and may keep it elsewhere.</summary>
+    property StateStorage: THelpChatStateStorage read FStateStorage write FStateStorage
+      default hstFile;
     /// <summary>A CSS file of the application, added to the page of the
     /// chat after its own stylesheet - a radius, a spacing, a button hidden;
     /// the colours belong to the theme (<c>OnGetTheme</c>). Empty = none; a
@@ -1544,7 +1574,7 @@ end;
 
 procedure TFmxHelpChatAI.LoadConfiguration;
 begin
-  FSettings.LoadConfiguration(FConfigFileName);
+  FSettings.LoadConfiguration(FConfigFileName, FRegistryKey);
 end;
 
 procedure TFmxHelpChatAI.Loaded;
@@ -1639,6 +1669,8 @@ begin
   ImageIndex := LSource.ImageIndex;
   ImageName := LSource.ImageName;
   ConfigFileName := LSource.ConfigFileName;
+  RegistryKey := LSource.RegistryKey;
+  StateStorage := LSource.StateStorage;
   PanelStyleSheet := LSource.PanelStyleSheet;
   PdfStyleSheet := LSource.PdfStyleSheet;
   PdfHeaderFile := LSource.PdfHeaderFile;
@@ -1776,6 +1808,7 @@ begin
   begin
     try
       LoadConfiguration;
+      ApplyStateStorage;
     except
       on E: Exception do
       begin
@@ -2104,7 +2137,7 @@ begin
     FBubble.SetBounds(0, 0, FBubbleSize, FBubbleSize);
   end;
   if not FRememberPanelPosition or
-     not HelpChatLoadBubblePlace(UiStateFile, BubbleFormKey, LPlace) then
+     not HelpChatLoadBubblePlace(UiStorage, FSettings.Profile, BubbleFormKey, LPlace) then
     LPlace := THelpChatBubblePlace.Create(hbcBottomRight, HELPCHAT_FMX_MARGIN, HELPCHAT_FMX_MARGIN);
   ApplyBubbleColors;
   ApplyBubbleIcon;
@@ -2581,7 +2614,7 @@ begin
   end;
   PlaceBubble(LPlace);
   if FRememberPanelPosition then
-    HelpChatSaveBubblePlace(UiStateFile, BubbleFormKey, LPlace);
+    HelpChatSaveBubblePlace(UiStorage, FSettings.Profile, BubbleFormKey, LPlace);
 end;
 
 procedure TFmxHelpChatAI.ResetBubblePosition;
@@ -2598,7 +2631,7 @@ begin
       LKey := LHost.ClassName;
   end;
   if LKey <> '' then
-    HelpChatForgetBubblePlace(UiStateFile, LKey);
+    HelpChatForgetBubblePlace(UiStorage, FSettings.Profile, LKey);
   PlaceBubble(THelpChatBubblePlace.Create(hbcBottomRight, HELPCHAT_FMX_MARGIN, HELPCHAT_FMX_MARGIN));
 end;
 
@@ -2658,6 +2691,29 @@ begin
   Result := FSettings.ProfileFileName(TPath.Combine(HelpChatAppDataFolder, HELPCHAT_FMX_UI_STATE_FILENAME));
 end;
 
+function TFmxHelpChatAI.UiStorage: IHelpChatStorage;
+begin
+  Result := HelpChatStorageFor(FSettings.Storage, HelpChatUiFileStorage(UiStateFile), hskUi);
+end;
+
+procedure TFmxHelpChatAI.ApplyStateStorage;
+var
+  LStorage: IHelpChatStorage;
+begin
+  if FOwnsStorage then
+  begin
+    FSettings.Storage := nil;
+    FOwnsStorage := False;
+  end;
+  LStorage := HelpChatCreateStateStorage(FStateStorage, FRegistryKey);
+  // One the application assigned in code wins.
+  if Assigned(LStorage) and not Assigned(FSettings.Storage) then
+  begin
+    FSettings.Storage := LStorage;
+    FOwnsStorage := True;
+  end;
+end;
+
 procedure TFmxHelpChatAI.SavePanelBounds;
 var
   LPanel: TJSONObject;
@@ -2677,7 +2733,7 @@ begin
   LPanel.AddPair('top', TJSONNumber.Create(LBounds.Top));
   LPanel.AddPair('width', TJSONNumber.Create(LBounds.Width));
   LPanel.AddPair('height', TJSONNumber.Create(LBounds.Height));
-  HelpChatUiStateWrite(UiStateFile, HELPCHAT_UI_STATE_PANEL, LPanel);
+  HelpChatUiStateWrite(UiStorage, FSettings.Profile, HELPCHAT_UI_STATE_PANEL, LPanel);
 end;
 
 function TFmxHelpChatAI.LoadPanelBounds(out ABounds: TRect): Boolean;
@@ -2687,15 +2743,9 @@ var
 begin
   Result := False;
   ABounds := TRect.Empty;
-  if not FRememberPanelPosition or not TFile.Exists(UiStateFile) then
+  if not FRememberPanelPosition then
     Exit;
-  try
-    LValue := TJSONObject.ParseJSONValue(TFile.ReadAllText(UiStateFile, TEncoding.UTF8));
-  except
-    LValue := nil;
-  end;
-  if LValue = nil then
-    Exit;
+  LValue := HelpChatUiStateLoad(UiStorage, FSettings.Profile);
   try
     if (LValue is TJSONObject) and (TJSONObject(LValue).GetValue('panel') is TJSONObject) then
     begin

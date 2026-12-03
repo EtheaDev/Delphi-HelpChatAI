@@ -172,19 +172,28 @@ opens at startup, and again when you switch, in the header, to a model that has 
 model running on this computer needs none, and never asks.
 
 What you paste is not stored the way you typed it. It is encrypted with a secret of this
-application and written to `helpchatai.json` in the folder of the application inside your
-user profile — `%APPDATA%\VCL_CRMDemo` or `%APPDATA%\FMX_CRMDemo` — under the service of that
-model:
+application and written to the Windows registry of your user, under
+`HKEY_CURRENT_USER\Software\Ethea\HelpChatAI\CRMDemo\VCL\Configuration` (`...\FMX\...` for
+the FireMonkey edition), in the key of the service of that model - the same settings a
+`helpchatai.json` would hold, as keys and values:
 
-```json
-{ "Claude": { "ApiKeyEncrypted": "enc:WMilAglKvAgz..." } }
 ```
+...\CRMDemo\VCL\Configuration\Claude
+    ApiKeyEncrypted    REG_SZ    enc:WMilAglKvAgz...
+```
+
+The model and the language you pick, and where the window and the bubble of the assistant
+were, are kept next to it, under `State` and `Ui`.
 
 The window only shows up when no key can be found at all. Before asking, the demo looks at
 `%APPDATA%\HelpChatAI\helpchatai.json` (shared by every HelpChatAI application), at a
-`helpchatai.json` next to the executable and at the environment variable of the service
-(`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`) — a key written in clear in any of
-them keeps working, nothing had to change.
+`helpchatai.json` next to the executable, at the registry key above, at `helpchatai.json` in
+`%APPDATA%\VCL_CRMDemo` or `%APPDATA%\FMX_CRMDemo` (where earlier versions of the demo wrote
+the key) and at the environment variable of the service (`ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY`, `OPENAI_API_KEY`) — a key written in clear in any of them keeps working.
+On a shared computer an administrator can write the same keys under
+`HKEY_LOCAL_MACHINE\Software\Ethea\HelpChatAI\CRMDemo\VCL\Configuration`: what is there wins
+over everything else, for every user.
 
 Encrypting it is worth something: the configuration file can be copied, backed up or shown
 on a screen without giving the key away. It is not a vault, and the demo says so in the

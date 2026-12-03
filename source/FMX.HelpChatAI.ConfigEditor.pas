@@ -533,7 +533,7 @@ begin
     // After the constructor: FormCreate has run without a controller, and
     // nothing is shown before RefreshAll below.
     LForm.FController := THelpChatConfigController.Create(ASettings, AProfile, AExeFile,
-      AConfigFileName);
+      AConfigFileName, AChat.RegistryKey);
     LForm.FController.ComponentAssistantName := AAssistantName;
     LForm.FChat := AChat;
     LForm.FExeFile := AExeFile;

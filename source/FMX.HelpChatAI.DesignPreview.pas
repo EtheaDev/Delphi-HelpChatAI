@@ -51,6 +51,7 @@ interface
 uses
   FMX.HelpChatAI,
   HelpChatAI.Settings,
+  HelpChatAI.Storage,
   HelpChatAI.Diagnostics;
 
 /// <summary>Makes <c>WebView2Loader.dll</c> reachable by its base name inside
@@ -311,6 +312,9 @@ begin
     LClone.PdfStyleSheet := HelpChatFileInFolder(LClone.PdfStyleSheet, ABaseFolder);
     LClone.PdfHeaderFile := HelpChatFileInFolder(LClone.PdfHeaderFile, ABaseFolder);
     LClone.PdfFooterFile := HelpChatFileInFolder(LClone.PdfFooterFile, ABaseFolder);
+    // The state and the place of the window go to the files of the preview,
+    // next to its conversation: never into the registry of the application.
+    LClone.StateStorage := hstFile;
     LClone.Settings := ASettings;      // assigned: the copy keeps its own
     LClone.ShowBubble := False;        // the window is the preview itself
     LClone.RegisterHelpViewer := False;

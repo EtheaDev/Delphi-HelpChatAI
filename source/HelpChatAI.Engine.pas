@@ -71,6 +71,7 @@ uses
   HelpChatAI.DocPages,
   HelpChatAI.Actions,
   HelpChatAI.Attachments,
+  HelpChatAI.Storage,
   HelpChatAI.Runner;
 
 type
@@ -148,15 +149,21 @@ type
     /// model in use the first time the user picked a language: a model the
     /// start fell back to, or the one the configuration named that day.</summary>
     FChosenModel: string;
+    /// <summary>The files of before, for what <c>Settings.Storage</c> does
+    /// not take.</summary>
+    FFileStorage: IHelpChatStorage;
     FOnMessageChanged: THelpChatMessageEvent;
     /// <summary>The store changed (on the thread that changed it): persists
     /// the conversation once a message is complete - not at every streamed
     /// token - and fires <c>OnMessageChanged</c>.</summary>
     procedure StoreChanged(const AKey, AMessageId: string);
     procedure EnsureActive;
-    /// <summary><c>Settings.ResolveStateFile</c>: next to the conversation,
-    /// named after the profile.</summary>
-    function StateFile: string;
+    /// <summary>Where AKind is kept: <c>Settings.Storage</c> when it takes
+    /// that kind, else the files of before (<c>ResolveConversationFile</c>,
+    /// <c>ResolveStateFile</c>).</summary>
+    function StorageFor(const AKind: THelpChatStorageKind): IHelpChatStorage;
+    /// <summary>Writes the conversation AKey where it is kept. May raise.</summary>
+    procedure WriteConversation(const AKey: string);
     /// <summary>One value of the state file ("Model", "Language"); empty
     /// when the file is missing or damaged.</summary>
     function LoadState(const AName: string): string;
@@ -517,6 +524,22 @@ begin
   end;
 end;
 
+/// <summary>The files of an engine: one conversation file whatever its key,
+/// and the state file, as the settings resolve them at each call.</summary>
+function CreateFileStorage(const ASettings: THelpChatSettings): IHelpChatStorage;
+begin
+  Result := THelpChatFileStorage.Create(
+    function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    begin
+      case AKind of
+        hskConversation: Result := ASettings.ResolveConversationFile;
+        hskState: Result := ASettings.ResolveStateFile;
+      else
+        Result := '';
+      end;
+    end, [hskConversation, hskState]);
+end;
+
 { THelpChatEngine }
 
 constructor THelpChatEngine.Create(const ASettings: THelpChatSettings;
@@ -537,6 +560,9 @@ begin
   // Created with the engine and not by Start: the panel may offer the paper
   // clip before the first question has started anything.
   FAttachments := THelpChatAttachmentSet.Create;
+  // Here and not when first used: a worker and an HTTP thread may both be
+  // the first.
+  FFileStorage := CreateFileStorage(FSettings);
 end;
 
 destructor THelpChatEngine.Destroy;
@@ -685,7 +711,7 @@ begin
   try
     if FSettings.PersistConversation and Assigned(FStore) then
       if (AMessageId = '') or (FStore.TryGetMessage(AKey, AMessageId, LMessage) and not LMessage.Pending) then
-        FStore.SaveToFile(AKey, FSettings.ResolveConversationFile);
+        WriteConversation(AKey);
   except
     on E: Exception do
       FSettings.Log(llInfo, lsWarning, lcConversation, 'Conversation not saved: ' + E.Message);
@@ -850,20 +876,28 @@ begin
     FSettings.Log(llInfo, lsInfo, lcAttachment, 'Attachment removed: ' + LName, AKey);
 end;
 
-function THelpChatEngine.StateFile: string;
+function THelpChatEngine.StorageFor(const AKind: THelpChatStorageKind): IHelpChatStorage;
 begin
-  Result := FSettings.ResolveStateFile;
+  Result := HelpChatStorageFor(FSettings.Storage, FFileStorage, AKind);
+end;
+
+procedure THelpChatEngine.WriteConversation(const AKey: string);
+begin
+  StorageFor(hskConversation).Write(hskConversation, FSettings.Profile, AKey,
+    FStore.ToJSON(AKey));
 end;
 
 function THelpChatEngine.LoadState(const AName: string): string;
 var
   LValue: TJSONValue;
+  LText: string;
 begin
   Result := '';
-  if not TFile.Exists(StateFile) then
+  LText := HelpChatStorageReadText(StorageFor(hskState), hskState, FSettings.Profile, '');
+  if LText = '' then
     Exit;
   try
-    LValue := TJSONObject.ParseJSONValue(TFile.ReadAllText(StateFile, TEncoding.UTF8));
+    LValue := TJSONObject.ParseJSONValue(LText);
     try
       if LValue is TJSONObject then
         Result := TJSONObject(LValue).GetValue<string>(AName, '');
@@ -891,8 +925,7 @@ begin
     if FChosenLanguage <> '' then
       LRoot.AddPair('Language', FChosenLanguage);
     try
-      TDirectory.CreateDirectory(TPath.GetDirectoryName(StateFile));
-      TFile.WriteAllText(StateFile, HelpChatJsonFormat(LRoot), TEncoding.UTF8);
+      StorageFor(hskState).Write(hskState, FSettings.Profile, '', HelpChatJsonFormat(LRoot));
     except
       // A read-only profile must not break the switch: it is just not remembered.
     end;
@@ -1124,17 +1157,34 @@ end;
 procedure THelpChatEngine.SaveConversation;
 begin
   if FSettings.PersistConversation and Assigned(FStore) then
-    FStore.SaveToFile(FConversationKey, FSettings.ResolveConversationFile);
+    try
+      WriteConversation(FConversationKey);
+    except
+      // Persistence is best-effort: a read-only folder must not break the chat.
+      on E: Exception do
+        FSettings.Log(llInfo, lsWarning, lcConversation, 'Conversation not saved: ' +
+          E.Message, FConversationKey);
+    end;
 end;
 
 function THelpChatEngine.LoadConversation: Boolean;
+var
+  LText: string;
 begin
-  Result := Assigned(FStore) and FStore.LoadFromFile(FConversationKey,
-    FSettings.ResolveConversationFile, FSettings.ConversationMaxAgeDays);
+  Result := False;
+  if not Assigned(FStore) then
+    Exit;
+  LText := HelpChatStorageReadText(StorageFor(hskConversation), hskConversation,
+    FSettings.Profile, FConversationKey);
+  try
+    Result := (LText <> '') and FStore.FromJSON(FConversationKey, LText,
+      FSettings.ConversationMaxAgeDays);
+  except
+    Result := False;
+  end;
   if Result then
     FSettings.Log(llDetail, lsInfo, lcConversation, Format('Conversation loaded: ' +
-      '%d messages from %s', [FStore.Count(FConversationKey),
-       FSettings.ResolveConversationFile]), FConversationKey);
+      '%d messages', [FStore.Count(FConversationKey)]), FConversationKey);
 end;
 
 { THelpChatEngines }

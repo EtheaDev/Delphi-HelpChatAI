@@ -570,7 +570,7 @@ begin
     LForm.FSettings := ASettings;
     LForm.FChat := AChat;
     LForm.FController := THelpChatConfigController.Create(ASettings, AProfile, AExeFile,
-      AConfigFileName);
+      AConfigFileName, AChat.RegistryKey);
     LForm.FController.ComponentAssistantName := AAssistantName;
     LForm.FOnProfileChanged := AOnProfileChanged;
     LForm.FOnComponentChanged := AOnComponentChanged;

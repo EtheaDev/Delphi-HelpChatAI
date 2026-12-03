@@ -68,6 +68,10 @@ begin
   Result.Name := 'SalesHelpChat';
   Result.Settings.Assign(AGeneral.Settings);
   Result.OnDecryptSecret := AGeneral.OnDecryptSecret;
+  // The configuration and the state in the same registry key: the profile
+  // keeps the state of each assistant apart.
+  Result.RegistryKey := AGeneral.RegistryKey;
+  Result.StateStorage := AGeneral.StateStorage;
   // The keyword of the lead window comes from the handler of the main one.
   Result.OnGetContext := AGeneral.OnGetContext;
   Result.Profile := SALES_PROFILE;

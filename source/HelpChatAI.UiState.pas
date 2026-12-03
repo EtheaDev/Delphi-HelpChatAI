@@ -45,7 +45,10 @@
 ///
 ///  RTL only, shared by the VCL and FireMonkey components; main thread, like
 ///  the controls that call it. Nothing here ever raises for the file: the UI
-///  state is a convenience.
+///  state is a convenience. Each routine comes twice: on a file, and on an
+///  <c>IHelpChatStorage</c> and a profile (<c>hskUi</c>) - the registry of
+///  the user when the component has <c>StateStorage = hstRegistry</c>; the
+///  file versions are the storage versions over that one file.
 /// </summary>
 unit HelpChatAI.UiState;
 
@@ -56,7 +59,8 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  System.JSON;
+  System.JSON,
+  HelpChatAI.Storage;
 
 const
   /// <summary>Name of the file of the UI state, before the profile is put in
@@ -117,27 +121,43 @@ type
 
 /// <summary>The whole UI state of a file: an empty object when the file is
 /// missing, unreadable or not a JSON object. Never nil; the caller frees it.</summary>
-function HelpChatUiStateLoad(const AFileName: string): TJSONObject;
+function HelpChatUiStateLoad(const AFileName: string): TJSONObject; overload;
 
 /// <summary>Puts <c>AValue</c> under <c>AKey</c> in the file, keeping every
 /// other key; nil removes the key. Takes ownership of <c>AValue</c> whatever
 /// happens. False when the file could not be written.</summary>
 function HelpChatUiStateWrite(const AFileName, AKey: string;
-  const AValue: TJSONValue): Boolean;
+  const AValue: TJSONValue): Boolean; overload;
 
 /// <summary>The place the bubble of the forms of class <c>AFormClass</c> was
 /// left at, False when none was remembered or the entry is not readable.</summary>
 function HelpChatLoadBubblePlace(const AFileName, AFormClass: string;
-  out APlace: THelpChatBubblePlace): Boolean;
+  out APlace: THelpChatBubblePlace): Boolean; overload;
 
 /// <summary>Remembers the place of the bubble of the forms of class
 /// <c>AFormClass</c>, keeping the other forms and the rest of the file.</summary>
 function HelpChatSaveBubblePlace(const AFileName, AFormClass: string;
-  const APlace: THelpChatBubblePlace): Boolean;
+  const APlace: THelpChatBubblePlace): Boolean; overload;
 
 /// <summary>Forgets the place of the bubble of the forms of class
 /// <c>AFormClass</c>: the next bubble goes back to the default corner.</summary>
-function HelpChatForgetBubblePlace(const AFileName, AFormClass: string): Boolean;
+function HelpChatForgetBubblePlace(const AFileName, AFormClass: string): Boolean; overload;
+
+/// <summary>A storage of the UI state alone (<c>hskUi</c>) over one file:
+/// what the file versions of these routines use.</summary>
+function HelpChatUiFileStorage(const AFileName: string): IHelpChatStorage;
+
+/// <summary>The same five, on the UI state that AStorage keeps for AProfile.</summary>
+function HelpChatUiStateLoad(const AStorage: IHelpChatStorage;
+  const AProfile: string): TJSONObject; overload;
+function HelpChatUiStateWrite(const AStorage: IHelpChatStorage;
+  const AProfile, AKey: string; const AValue: TJSONValue): Boolean; overload;
+function HelpChatLoadBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string; out APlace: THelpChatBubblePlace): Boolean; overload;
+function HelpChatSaveBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string; const APlace: THelpChatBubblePlace): Boolean; overload;
+function HelpChatForgetBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string): Boolean; overload;
 
 implementation
 
@@ -224,16 +244,28 @@ begin
   ATop := Max(-LOut, Min(ATop, AClientHeight - ASize + LOut));
 end;
 
-{ the file }
+{ the store }
 
-function HelpChatUiStateLoad(const AFileName: string): TJSONObject;
+function HelpChatUiFileStorage(const AFileName: string): IHelpChatStorage;
+begin
+  Result := THelpChatFileStorage.Create(
+    function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    begin
+      Result := AFileName;
+    end, [hskUi]);
+end;
+
+function HelpChatUiStateLoad(const AStorage: IHelpChatStorage;
+  const AProfile: string): TJSONObject;
 var
   LValue: TJSONValue;
+  LText: string;
 begin
   LValue := nil;
+  LText := HelpChatStorageReadText(AStorage, hskUi, AProfile, '');
   try
-    if (AFileName <> '') and TFile.Exists(AFileName) then
-      LValue := TJSONObject.ParseJSONValue(TFile.ReadAllText(AFileName, TEncoding.UTF8));
+    if LText <> '' then
+      LValue := TJSONObject.ParseJSONValue(LText);
   except
     LValue := nil;
   end;
@@ -243,21 +275,23 @@ begin
   Result := TJSONObject.Create;
 end;
 
-function HelpChatUiStateWrite(const AFileName, AKey: string;
-  const AValue: TJSONValue): Boolean;
+function HelpChatUiStateWrite(const AStorage: IHelpChatStorage;
+  const AProfile, AKey: string; const AValue: TJSONValue): Boolean;
 var
   LRoot: TJSONObject;
 begin
   Result := False;
-  LRoot := HelpChatUiStateLoad(AFileName);
+  LRoot := HelpChatUiStateLoad(AStorage, AProfile);
   try
     LRoot.RemovePair(AKey).Free;
     if Assigned(AValue) then
       LRoot.AddPair(AKey, AValue);
     try
-      ForceDirectories(ExtractFilePath(AFileName));
-      TFile.WriteAllText(AFileName, LRoot.ToJSON, TEncoding.UTF8);
-      Result := True;
+      if Assigned(AStorage) then
+      begin
+        AStorage.Write(hskUi, AProfile, '', LRoot.ToJSON);
+        Result := True;
+      end;
     except
       // UI state is a convenience: never fail for it.
     end;
@@ -266,8 +300,25 @@ begin
   end;
 end;
 
-function HelpChatLoadBubblePlace(const AFileName, AFormClass: string;
-  out APlace: THelpChatBubblePlace): Boolean;
+function HelpChatUiStateLoad(const AFileName: string): TJSONObject;
+begin
+  Result := HelpChatUiStateLoad(HelpChatUiFileStorage(AFileName), '');
+end;
+
+function HelpChatUiStateWrite(const AFileName, AKey: string;
+  const AValue: TJSONValue): Boolean;
+begin
+  // An empty name is no file: nothing written.
+  if AFileName = '' then
+  begin
+    AValue.Free;
+    Exit(False);
+  end;
+  Result := HelpChatUiStateWrite(HelpChatUiFileStorage(AFileName), '', AKey, AValue);
+end;
+
+function HelpChatLoadBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string; out APlace: THelpChatBubblePlace): Boolean;
 var
   LRoot, LBubbles, LEntry: TJSONObject;
   LCorner: THelpChatBubbleCorner;
@@ -275,7 +326,7 @@ var
 begin
   Result := False;
   APlace := THelpChatBubblePlace.Create(hbcBottomRight, 0, 0);
-  LRoot := HelpChatUiStateLoad(AFileName);
+  LRoot := HelpChatUiStateLoad(AStorage, AProfile);
   try
     if not (LRoot.GetValue(HELPCHAT_UI_STATE_BUBBLES) is TJSONObject) then
       Exit;
@@ -301,12 +352,12 @@ end;
 
 /// <summary>The "bubbles" object of the file with the entry of one form
 /// replaced (or removed, when <c>AEntry</c> is nil), written back.</summary>
-function WriteBubbleEntry(const AFileName, AFormClass: string;
-  const AEntry: TJSONObject): Boolean;
+function WriteBubbleEntry(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string; const AEntry: TJSONObject): Boolean;
 var
   LRoot, LBubbles: TJSONObject;
 begin
-  LRoot := HelpChatUiStateLoad(AFileName);
+  LRoot := HelpChatUiStateLoad(AStorage, AProfile);
   try
     if LRoot.GetValue(HELPCHAT_UI_STATE_BUBBLES) is TJSONObject then
       LBubbles := TJSONObject(LRoot.GetValue(HELPCHAT_UI_STATE_BUBBLES).Clone)
@@ -323,11 +374,11 @@ begin
     LBubbles.Free;
     LBubbles := nil;
   end;
-  Result := HelpChatUiStateWrite(AFileName, HELPCHAT_UI_STATE_BUBBLES, LBubbles);
+  Result := HelpChatUiStateWrite(AStorage, AProfile, HELPCHAT_UI_STATE_BUBBLES, LBubbles);
 end;
 
-function HelpChatSaveBubblePlace(const AFileName, AFormClass: string;
-  const APlace: THelpChatBubblePlace): Boolean;
+function HelpChatSaveBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string; const APlace: THelpChatBubblePlace): Boolean;
 var
   LEntry: TJSONObject;
 begin
@@ -335,12 +386,30 @@ begin
   LEntry.AddPair('corner', CORNER_NAMES[APlace.Corner]);
   LEntry.AddPair('x', TJSONNumber.Create(APlace.OffsetX));
   LEntry.AddPair('y', TJSONNumber.Create(APlace.OffsetY));
-  Result := WriteBubbleEntry(AFileName, AFormClass, LEntry);
+  Result := WriteBubbleEntry(AStorage, AProfile, AFormClass, LEntry);
+end;
+
+function HelpChatForgetBubblePlace(const AStorage: IHelpChatStorage;
+  const AProfile, AFormClass: string): Boolean;
+begin
+  Result := WriteBubbleEntry(AStorage, AProfile, AFormClass, nil);
+end;
+
+function HelpChatLoadBubblePlace(const AFileName, AFormClass: string;
+  out APlace: THelpChatBubblePlace): Boolean;
+begin
+  Result := HelpChatLoadBubblePlace(HelpChatUiFileStorage(AFileName), '', AFormClass, APlace);
+end;
+
+function HelpChatSaveBubblePlace(const AFileName, AFormClass: string;
+  const APlace: THelpChatBubblePlace): Boolean;
+begin
+  Result := HelpChatSaveBubblePlace(HelpChatUiFileStorage(AFileName), '', AFormClass, APlace);
 end;
 
 function HelpChatForgetBubblePlace(const AFileName, AFormClass: string): Boolean;
 begin
-  Result := WriteBubbleEntry(AFileName, AFormClass, nil);
+  Result := HelpChatForgetBubblePlace(HelpChatUiFileStorage(AFileName), '', AFormClass);
 end;
 
 end.

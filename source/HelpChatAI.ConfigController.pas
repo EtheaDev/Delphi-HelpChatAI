@@ -31,9 +31,11 @@
 ///
 ///  It edits one configuration file at a time (the shared one of the user,
 ///  the one next to the executable, the per-user one of the application, or
-///  the one <c>ConfigFileName</c> names), at its root or in the profile of the
-///  assistant, and writes back only what it was asked to change: the other
-///  keys of a file edited by hand stay, in their order. It also tells, for
+///  the one <c>ConfigFileName</c> names - and, with a <c>RegistryKey</c>, the
+///  configuration of the user and of the machine in the registry), at its
+///  root or in the profile of the assistant, and writes back only what it was
+///  asked to change: the other keys of a file edited by hand stay, in their
+///  order, and in the registry only what changed is written. It also tells, for
 ///  every setting, the value in force and where it comes from - the library,
 ///  the component, a file and its root or profile - by applying the layers
 ///  one at a time, the way the component does when it activates.
@@ -63,18 +65,29 @@ const
   HELPCHAT_CONFIG_EDITOR_HELP_URL = 'https://ethea.it/docs/helpchatai/Component-Editor';
 
 type
-  /// <summary>Which configuration file: the order is the order they are read in.</summary>
-  THelpChatConfigFileKind = (cfkShared, cfkApplication, cfkUser, cfkNamed);
+  /// <summary>Which configuration source. The order they are read in is the
+  /// order of <c>FilesFor</c> (that of <c>THelpChatSettings.ConfigSources</c>):
+  /// the registry of the user comes before the per-user file, the one of the
+  /// machine last.</summary>
+  THelpChatConfigFileKind = (cfkShared, cfkApplication, cfkUser, cfkNamed,
+    cfkUserRegistry, cfkMachineRegistry);
 
-  /// <summary>One of the files a component reads, as the editor lists
-  /// them.</summary>
+  /// <summary>One of the sources a component reads, as the editor lists
+  /// them: a file, or a key of the registry.</summary>
   THelpChatConfigFile = record
     Kind: THelpChatConfigFileKind;
+    /// <summary>The path of the file, or the source of the registry as
+    /// <c>THelpChatSettings</c> names it (<c>HKCU\...\Configuration</c>).</summary>
     FileName: string;
-    /// <summary>What the file is for, in a few words, and where it is.</summary>
+    /// <summary>What the source is for, in a few words, and where it is.</summary>
     function Caption: string;
     /// <summary>Two words: what the origin of a value says.</summary>
     function ShortCaption: string;
+    /// <summary>The name of a file, or the whole key of the registry: what
+    /// an error says the problem is in.</summary>
+    function DisplayName: string;
+    /// <summary>True for a key of the registry.</summary>
+    function IsRegistry: Boolean;
   end;
 
   /// <summary>How a value is edited, which is what decides the control a
@@ -209,6 +222,9 @@ type
     FFiles: TArray<THelpChatConfigFile>;
     FTargetIndex: Integer;
     FDoc: TJSONObject;
+    /// <summary>The document as it was read: what a key of the registry is
+    /// compared with when it is saved, so that only what changed is written.</summary>
+    FLoaded: TJSONObject;
     FModified: Boolean;
     FLastError: string;
     FLoadError: string;
@@ -244,9 +260,11 @@ type
     /// <summary>ASettings are the component's (its DFM values), not owned:
     /// SetComponentValue writes into them. AExeFile is the executable of the
     /// project (its folder holds the application file, its name the per-user
-    /// folder); AConfigFileName the component's - named, it is the only file.</summary>
+    /// folder); AConfigFileName the component's - named, it is the only file;
+    /// ARegistryKey the component's <c>RegistryKey</c>, which adds the
+    /// registry of the user and of the machine.</summary>
     constructor Create(const AComponentSettings: THelpChatSettings;
-      const AProfile, AExeFile, AConfigFileName: string);
+      const AProfile, AExeFile, AConfigFileName: string; const ARegistryKey: string = '');
     destructor Destroy; override;
 
     /// <summary>Every setting the editor offers, without values.</summary>
@@ -263,8 +281,11 @@ type
     /// length. A secret of eight characters or fewer shows none of them, as
     /// in MaskSecret; an empty one is empty.</summary>
     class function MaskSecretShort(const AValue: string): string; static;
-    /// <summary>The files of the component, in the order they are read.</summary>
-    class function FilesFor(const AExeFile, AConfigFileName: string): TArray<THelpChatConfigFile>; static;
+    /// <summary>The sources of the component, in the order they are read:
+    /// the files, and with ARegistryKey the registry of the user (not with a
+    /// named file) and of the machine (last).</summary>
+    class function FilesFor(const AExeFile, AConfigFileName: string;
+      const ARegistryKey: string = ''): TArray<THelpChatConfigFile>; static;
     /// <summary>The index in AFiles of the file the configuration of the
     /// assistant AProfile comes from, which is the one the editor opens on.
     /// Read from the last file to the first (the last one read wins): the
@@ -280,8 +301,10 @@ type
 
     /// <summary>Reads the file being edited again, dropping what was not saved.</summary>
     procedure Reload;
-    /// <summary>Writes the file being edited, creating its folder. False with
-    /// the reason in <c>LastError</c> - also when the file was there and
+    /// <summary>Writes the file being edited, creating its folder - or, for a
+    /// key of the registry, what changed in it since it was read
+    /// (<c>HelpChatRegistryUpdateJSON</c>; the machine's needs an IDE run as
+    /// administrator). False with the reason in <c>LastError</c> - also when the file was there and
     /// could not be read (<c>LoadError</c>): what is in memory is then an
     /// empty document, and writing it would replace a file somebody only has
     /// to fix a comma in.</summary>
@@ -451,7 +474,11 @@ uses
   HelpChatAI.Messages,
   HelpChatAI.Provider,
   HelpChatAI.Skills,
-  HelpChatAI.DocIndex;
+  HelpChatAI.DocIndex
+  {$IFDEF MSWINDOWS}
+  , Winapi.Windows
+  , HelpChatAI.Storage.Registry
+  {$ENDIF};
 
 const
   SKILL_NOT_REGISTERED_CAPTION = '%s (not registered here)';
@@ -752,10 +779,25 @@ begin
     cfkShared: Result := 'Shared by the HelpChat applications of this user';
     cfkApplication: Result := 'Next to the executable (shipped with the application)';
     cfkUser: Result := 'Per-user file of this application';
+    cfkUserRegistry: Result := 'Registry of the user (RegistryKey)';
+    cfkMachineRegistry: Result := 'Registry of the machine (RegistryKey, wins over all)';
   else
     Result := 'ConfigFileName of the component';
   end;
   Result := Result + ' - ' + FileName;
+end;
+
+function THelpChatConfigFile.DisplayName: string;
+begin
+  if IsRegistry then
+    Result := FileName
+  else
+    Result := TPath.GetFileName(FileName);
+end;
+
+function THelpChatConfigFile.IsRegistry: Boolean;
+begin
+  Result := Kind in [cfkUserRegistry, cfkMachineRegistry];
 end;
 
 function THelpChatConfigFile.ShortCaption: string;
@@ -764,6 +806,8 @@ begin
     cfkShared: Result := 'Shared file';
     cfkApplication: Result := 'Application file';
     cfkUser: Result := 'User file';
+    cfkUserRegistry: Result := 'HKCU';
+    cfkMachineRegistry: Result := 'HKLM';
   else
     Result := 'ConfigFileName';
   end;
@@ -831,13 +875,13 @@ end;
 { THelpChatConfigController }
 
 constructor THelpChatConfigController.Create(const AComponentSettings: THelpChatSettings;
-  const AProfile, AExeFile, AConfigFileName: string);
+  const AProfile, AExeFile, AConfigFileName: string; const ARegistryKey: string);
 begin
   inherited Create;
   FComponentSettings := AComponentSettings;
   FProfile := Trim(AProfile);
   FExeFile := AExeFile;
-  FFiles := FilesFor(AExeFile, AConfigFileName);
+  FFiles := FilesFor(AExeFile, AConfigFileName, ARegistryKey);
   // The file to edit first: the one the configuration of this assistant
   // comes from. Always the application's, it opened on an empty file next to
   // the executable while the whole configuration was in the shared one.
@@ -848,6 +892,7 @@ end;
 destructor THelpChatConfigController.Destroy;
 begin
   FFragments.Free;
+  FLoaded.Free;
   FDoc.Free;
   inherited;
 end;
@@ -1028,22 +1073,40 @@ begin
 end;
 
 class function THelpChatConfigController.FilesFor(const AExeFile,
-  AConfigFileName: string): TArray<THelpChatConfigFile>;
+  AConfigFileName: string; const ARegistryKey: string): TArray<THelpChatConfigFile>;
 var
   LFile: THelpChatConfigFile;
   LName, LFolder: string;
+
+  procedure AddRegistry(const AMachine: Boolean);
+  begin
+    LFile.FileName := THelpChatSettings.RegistryConfigSource(AMachine, ARegistryKey);
+    if LFile.FileName = '' then
+      Exit;
+    if AMachine then
+      LFile.Kind := cfkMachineRegistry
+    else
+      LFile.Kind := cfkUserRegistry;
+    Result := Result + [LFile];
+  end;
+
 begin
+  // The order of THelpChatSettings.ConfigSources, which is what the
+  // component reads: this list only names each source for the editor.
   Result := nil;
   LFolder := TPath.GetDirectoryName(AExeFile);
   if Trim(AConfigFileName) <> '' then
   begin
-    // Named: that file is the whole configuration, wherever it is.
+    // Named: that file is the whole configuration, wherever it is - but the
+    // machine still has the last word.
     LName := Trim(AConfigFileName);
     if TPath.IsRelativePath(LName) and (LFolder <> '') then
       LName := TPath.GetFullPath(TPath.Combine(LFolder, LName));
     LFile.Kind := cfkNamed;
     LFile.FileName := LName;
-    Exit(TArray<THelpChatConfigFile>.Create(LFile));
+    Result := Result + [LFile];
+    AddRegistry(True);
+    Exit;
   end;
   LFile.Kind := cfkShared;
   LFile.FileName := THelpChatSettings.SharedUserConfigFile;
@@ -1053,11 +1116,16 @@ begin
     LFile.Kind := cfkApplication;
     LFile.FileName := TPath.Combine(LFolder, HELPCHAT_DEF_CONFIG_FILENAME);
     Result := Result + [LFile];
+  end;
+  AddRegistry(False);
+  if LFolder <> '' then
+  begin
     LFile.Kind := cfkUser;
     LFile.FileName := TPath.Combine(TPath.Combine(TPath.GetHomePath,
       TPath.GetFileNameWithoutExtension(AExeFile)), HELPCHAT_DEF_CONFIG_FILENAME);
     Result := Result + [LFile];
   end;
+  AddRegistry(True);
 end;
 
 procedure THelpChatConfigController.SetTargetIndex(const Value: Integer);
@@ -1076,14 +1144,16 @@ end;
 function THelpChatConfigController.DocumentOf(const AIndex: Integer): TJSONObject;
 var
   LValue: TJSONValue;
+  LText: string;
 begin
   // The file being edited is the one in memory; the others as they are on disk.
   if AIndex = FTargetIndex then
     Exit(TJSONObject(FDoc.Clone));
   Result := nil;
-  if not TFile.Exists(FFiles[AIndex].FileName) then
+  LText := THelpChatSettings.ReadConfigSourceText(FFiles[AIndex].FileName);
+  if LText = '' then
     Exit;
-  LValue := TJSONObject.ParseJSONValue(TFile.ReadAllText(FFiles[AIndex].FileName, TEncoding.UTF8));
+  LValue := TJSONObject.ParseJSONValue(LText);
   if LValue is TJSONObject then
     Result := TJSONObject(LValue)
   else
@@ -1140,7 +1210,7 @@ begin
     begin
       LValue := nil;
       try
-        LText := THelpChatSettings.ReadConfigText(AFiles[I].FileName);
+        LText := THelpChatSettings.ReadConfigSourceText(AFiles[I].FileName);
         if LText <> '' then
           LValue := TJSONObject.ParseJSONValue(LText);
       except
@@ -1178,7 +1248,7 @@ begin
   LText := '';
   if Length(FFiles) > 0 then
     try
-      LText := THelpChatSettings.ReadConfigText(FFiles[FTargetIndex].FileName);
+      LText := THelpChatSettings.ReadConfigSourceText(FFiles[FTargetIndex].FileName);
     except
       on E: Exception do
       begin
@@ -1208,6 +1278,8 @@ begin
   end;
   if FDoc = nil then
     FDoc := TJSONObject.Create;
+  FreeAndNil(FLoaded);
+  FLoaded := TJSONObject(FDoc.Clone);
   FModified := False;
 end;
 
@@ -1223,15 +1295,37 @@ begin
   end;
   LFile := FFiles[FTargetIndex].FileName;
   try
-    if TPath.GetDirectoryName(LFile) <> '' then
-      TDirectory.CreateDirectory(TPath.GetDirectoryName(LFile));
-    TFile.WriteAllText(LFile, HelpChatJsonFormat(FDoc), TEncoding.UTF8);
+    if FFiles[FTargetIndex].IsRegistry then
+    begin
+      {$IFDEF MSWINDOWS}
+      // The tree as it was read and as it is now: only the difference is
+      // written, so what the editor does not show (a value of another type,
+      // a variable in a REG_EXPAND_SZ) is left alone.
+      if FFiles[FTargetIndex].Kind = cfkMachineRegistry then
+        HelpChatRegistryUpdateJSON(HelpChatRegistryMachineRoot, LFile.Substring(5), FLoaded, FDoc)
+      else
+        HelpChatRegistryUpdateJSON(HKEY_CURRENT_USER, LFile.Substring(5), FLoaded, FDoc);
+      FreeAndNil(FLoaded);
+      FLoaded := TJSONObject(FDoc.Clone);
+      {$ELSE}
+      raise EHelpChatConfigError.Create('The registry exists on Windows only');
+      {$ENDIF}
+    end
+    else
+    begin
+      if TPath.GetDirectoryName(LFile) <> '' then
+        TDirectory.CreateDirectory(TPath.GetDirectoryName(LFile));
+      TFile.WriteAllText(LFile, HelpChatJsonFormat(FDoc), TEncoding.UTF8);
+    end;
     FModified := False;
     Result := True;
   except
     on E: Exception do
     begin
       FLastError := E.Message;
+      if FFiles[FTargetIndex].Kind = cfkMachineRegistry then
+        FLastError := FLastError + ' - the registry of the machine is written by an IDE ' +
+          'run as administrator, or with regedit';
       Result := False;
     end;
   end;
@@ -1260,7 +1354,7 @@ begin
           LSettings.LoadFromJSON(LDoc.ToJSON);
         except
           on E: Exception do
-            Exit(Format('%s: %s', [TPath.GetFileName(FFiles[I].FileName), E.Message]));
+            Exit(Format('%s: %s', [FFiles[I].DisplayName, E.Message]));
         end;
       finally
         LDoc.Free;
@@ -1739,7 +1833,7 @@ begin
       if LDoc = nil then
         Continue;
       try
-        LName := TPath.GetFileName(FFiles[I].FileName);
+        LName := FFiles[I].DisplayName;
         LProfiles := LDoc.RemovePair('Profiles');
         try
           try
@@ -1937,7 +2031,7 @@ begin
         except
           on E: Exception do
             raise EHelpChatConfigError.CreateFmt('%s: %s',
-              [TPath.GetFileName(FFiles[I].FileName), E.Message]);
+              [FFiles[I].DisplayName, E.Message]);
         end;
       finally
         LDoc.Free;

@@ -6515,6 +6515,8 @@ object MainForm: TMainForm
     BubbleStayOnTop = True
     ImageIndex = 2
     ImageName = 'Assistant_Male'
+    RegistryKey = 'Software\Ethea\HelpChatAI\CRMDemo\VCL'
+    StateStorage = hstRegistry
     OnDecryptSecret = HelpChatDecryptSecret
     OnActionExecuted = HelpChatActionExecuted
     OnGetContext = HelpChatGetContext
