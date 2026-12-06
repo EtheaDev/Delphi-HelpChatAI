@@ -210,6 +210,8 @@ var
   LMessages: TArray<THelpChatMessage>;
 begin
   FSettings.PersistConversation := True;
+  // The one conversation file of before: the history is tested apart.
+  FSettings.MaxStoredChats := 0;
   LResult := FEngine.Send('remember me');
   Assert.IsTrue(WaitFor(function: Boolean begin Result := IsDone(LResult.AssistantMessage.Id) end));
   FEngine.Stop;

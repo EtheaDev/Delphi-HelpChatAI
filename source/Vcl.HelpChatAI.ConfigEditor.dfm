@@ -969,7 +969,10 @@ object VclHelpChatConfigEditor: TVclHelpChatConfigEditor
         Height = 544
         Align = alRight
         BevelOuter = bvNone
+        BorderStyle = bsSingle
+        Ctl3D = False
         ShowCaption = False
+        ParentCtl3D = False
         TabOrder = 0
         object PreviewTopPanel: TPanel
           Left = 0
@@ -978,7 +981,9 @@ object VclHelpChatConfigEditor: TVclHelpChatConfigEditor
           Height = 100
           Align = alTop
           BevelOuter = bvNone
+          Ctl3D = True
           ShowCaption = False
+          ParentCtl3D = False
           TabOrder = 0
           DesignSize = (
             440
@@ -1197,7 +1202,7 @@ object VclHelpChatConfigEditor: TVclHelpChatConfigEditor
           Left = 0
           Top = 40
           Width = 892
-          Height = 274
+          Height = 254
           Align = alClient
           Columns = <
             item
@@ -1235,183 +1240,219 @@ object VclHelpChatConfigEditor: TVclHelpChatConfigEditor
         end
         object EditPanel: TPanel
           Left = 0
-          Top = 314
+          Top = 294
           Width = 892
-          Height = 170
+          Height = 190
           Align = alBottom
           BevelOuter = bvNone
           ShowCaption = False
           TabOrder = 2
-          DesignSize = (
-            892
-            170)
-          object SettingLabel: TLabel
-            Left = 8
-            Top = 6
-            Width = 86
-            Height = 15
-            Caption = 'Select a setting'
-            Font.Charset = DEFAULT_CHARSET
-            Font.Color = clWindowText
-            Font.Height = -12
-            Font.Name = 'Segoe UI'
-            Font.Style = [fsBold]
-            ParentFont = False
-          end
-          object HintLabel: TLabel
-            Left = 8
-            Top = 26
-            Width = 494
-            Height = 15
-            Anchors = [akLeft, akTop, akRight]
-            AutoSize = False
-          end
-          object ValueMemo: TMemo
-            Left = 8
-            Top = 48
-            Width = 494
-            Height = 112
-            Anchors = [akLeft, akTop, akRight, akBottom]
-            ScrollBars = ssVertical
+          object EditHeaderPanel: TPanel
+            Left = 0
+            Top = 0
+            Width = 892
+            Height = 46
+            Align = alTop
+            AutoSize = True
+            BevelOuter = bvNone
+            ShowCaption = False
             TabOrder = 0
+            object SettingLabel: TLabel
+              AlignWithMargins = True
+              Left = 8
+              Top = 6
+              Width = 876
+              Height = 15
+              Margins.Left = 8
+              Margins.Top = 6
+              Margins.Right = 8
+              Margins.Bottom = 0
+              Align = alTop
+              Caption = 'Select a setting'
+              Font.Charset = DEFAULT_CHARSET
+              Font.Color = clWindowText
+              Font.Height = -12
+              Font.Name = 'Segoe UI'
+              Font.Style = [fsBold]
+              ParentFont = False
+            end
+            object HintLabel: TLabel
+              AlignWithMargins = True
+              Left = 8
+              Top = 25
+              Width = 876
+              Height = 15
+              Margins.Left = 8
+              Margins.Top = 4
+              Margins.Right = 8
+              Margins.Bottom = 6
+              Align = alTop
+              WordWrap = True
+            end
           end
-          object SecretEdit: TEdit
-            Left = 8
-            Top = 48
-            Width = 414
-            Height = 23
-            Anchors = [akLeft, akTop, akRight]
-            PasswordChar = '*'
-            TabOrder = 1
-            Visible = False
-          end
-          object ShowSecretCheck: TCheckBox
-            Left = 434
-            Top = 51
-            Width = 68
-            Height = 17
-            Anchors = [akTop, akRight]
-            Caption = 'Show'
+          object EditButtonsPanel: TPanel
+            Left = 510
+            Top = 46
+            Width = 382
+            Height = 144
+            Align = alRight
+            BevelOuter = bvNone
+            ShowCaption = False
             TabOrder = 2
-            Visible = False
-            OnClick = ShowSecretCheckClick
+            object ToProfileButton: TButton
+              Left = 0
+              Top = 2
+              Width = 184
+              Height = 25
+              Caption = 'Write to the profile'
+              TabOrder = 0
+              OnClick = ToProfileButtonClick
+            end
+            object ToRootButton: TButton
+              Left = 0
+              Top = 30
+              Width = 184
+              Height = 25
+              Caption = 'Write to the root of the file'
+              TabOrder = 1
+              OnClick = ToRootButtonClick
+            end
+            object ToComponentButton: TButton
+              Left = 0
+              Top = 58
+              Width = 184
+              Height = 25
+              Caption = 'Write to the component (DFM)'
+              TabOrder = 2
+              OnClick = ToComponentButtonClick
+            end
+            object RemoveProfileButton: TButton
+              Left = 190
+              Top = 2
+              Width = 184
+              Height = 25
+              Caption = 'Remove from the profile'
+              TabOrder = 3
+              OnClick = RemoveProfileButtonClick
+            end
+            object RemoveRootButton: TButton
+              Left = 190
+              Top = 30
+              Width = 184
+              Height = 25
+              Caption = 'Remove from the root'
+              TabOrder = 4
+              OnClick = RemoveRootButtonClick
+            end
+            object RemoveComponentButton: TButton
+              Left = 190
+              Top = 58
+              Width = 184
+              Height = 25
+              Caption = 'Remove from the component'
+              TabOrder = 5
+              OnClick = RemoveComponentButtonClick
+            end
           end
-          object ValueEdit: TEdit
-            Left = 8
-            Top = 48
-            Width = 494
-            Height = 23
-            Anchors = [akLeft, akTop, akRight]
-            TabOrder = 3
-            Visible = False
-          end
-          object ValueCombo: TComboBox
-            Left = 8
-            Top = 48
-            Width = 240
-            Height = 23
-            TabOrder = 4
-            Visible = False
-          end
-          object ValueCheck: TCheckBox
-            Left = 8
-            Top = 51
-            Width = 240
-            Height = 17
-            Caption = 'Yes'
-            TabOrder = 5
-            Visible = False
-          end
-          object NumberEdit: TEdit
-            Left = 8
-            Top = 48
-            Width = 120
-            Height = 23
-            NumbersOnly = True
-            TabOrder = 6
-            Text = '0'
-            Visible = False
-          end
-          object NumberUpDown: TUpDown
-            Left = 128
-            Top = 48
-            Width = 16
-            Height = 23
-            Associate = NumberEdit
-            Max = 10000000
-            TabOrder = 7
-            Thousands = False
-            Visible = False
-          end
-          object ValueChecks: TCheckListBox
-            Left = 8
-            Top = 48
-            Width = 240
-            Height = 112
-            Anchors = [akLeft, akTop, akBottom]
-            ItemHeight = 17
-            TabOrder = 8
-            Visible = False
-          end
-          object ToProfileButton: TButton
-            Left = 510
-            Top = 48
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Write to the profile'
-            TabOrder = 9
-            OnClick = ToProfileButtonClick
-          end
-          object ToRootButton: TButton
-            Left = 510
-            Top = 76
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Write to the root of the file'
-            TabOrder = 10
-            OnClick = ToRootButtonClick
-          end
-          object ToComponentButton: TButton
-            Left = 510
-            Top = 104
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Write to the component (DFM)'
-            TabOrder = 11
-            OnClick = ToComponentButtonClick
-          end
-          object RemoveProfileButton: TButton
-            Left = 700
-            Top = 48
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Remove from the profile'
-            TabOrder = 12
-            OnClick = RemoveProfileButtonClick
-          end
-          object RemoveRootButton: TButton
-            Left = 700
-            Top = 76
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Remove from the root'
-            TabOrder = 13
-            OnClick = RemoveRootButtonClick
-          end
-          object RemoveComponentButton: TButton
-            Left = 700
-            Top = 104
-            Width = 184
-            Height = 25
-            Anchors = [akTop, akRight]
-            Caption = 'Remove from the component'
-            TabOrder = 14
-            OnClick = RemoveComponentButtonClick
+          object EditValuePanel: TPanel
+            Left = 0
+            Top = 46
+            Width = 510
+            Height = 144
+            Align = alClient
+            BevelOuter = bvNone
+            ShowCaption = False
+            TabOrder = 1
+            DesignSize = (
+              510
+              144)
+            object ValueMemo: TMemo
+              Left = 8
+              Top = 2
+              Width = 494
+              Height = 134
+              Anchors = [akLeft, akTop, akRight, akBottom]
+              ScrollBars = ssVertical
+              TabOrder = 0
+            end
+            object SecretEdit: TEdit
+              Left = 8
+              Top = 2
+              Width = 414
+              Height = 23
+              Anchors = [akLeft, akTop, akRight]
+              PasswordChar = '*'
+              TabOrder = 1
+              Visible = False
+            end
+            object ShowSecretCheck: TCheckBox
+              Left = 434
+              Top = 5
+              Width = 68
+              Height = 17
+              Anchors = [akTop, akRight]
+              Caption = 'Show'
+              TabOrder = 2
+              Visible = False
+              OnClick = ShowSecretCheckClick
+            end
+            object ValueEdit: TEdit
+              Left = 8
+              Top = 2
+              Width = 494
+              Height = 23
+              Anchors = [akLeft, akTop, akRight]
+              TabOrder = 3
+              Visible = False
+            end
+            object ValueCombo: TComboBox
+              Left = 8
+              Top = 2
+              Width = 240
+              Height = 23
+              TabOrder = 4
+              Visible = False
+            end
+            object ValueCheck: TCheckBox
+              Left = 8
+              Top = 5
+              Width = 240
+              Height = 17
+              Caption = 'Yes'
+              TabOrder = 5
+              Visible = False
+            end
+            object NumberEdit: TEdit
+              Left = 8
+              Top = 2
+              Width = 120
+              Height = 23
+              NumbersOnly = True
+              TabOrder = 6
+              Text = '0'
+              Visible = False
+            end
+            object NumberUpDown: TUpDown
+              Left = 128
+              Top = 2
+              Width = 16
+              Height = 23
+              Associate = NumberEdit
+              Max = 10000000
+              TabOrder = 7
+              Thousands = False
+              Visible = False
+            end
+            object ValueChecks: TCheckListBox
+              Left = 8
+              Top = 2
+              Width = 240
+              Height = 134
+              Anchors = [akLeft, akTop, akBottom]
+              ItemHeight = 17
+              TabOrder = 8
+              Visible = False
+            end
           end
         end
       end

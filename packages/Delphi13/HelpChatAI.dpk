@@ -66,6 +66,7 @@ contains
   HelpChatAI.Messages in '..\..\source\HelpChatAI.Messages.pas',
   HelpChatAI.Assistant in '..\..\source\HelpChatAI.Assistant.pas',
   HelpChatAI.Storage in '..\..\source\HelpChatAI.Storage.pas',
+  HelpChatAI.ChatHistory in '..\..\source\HelpChatAI.ChatHistory.pas',
   HelpChatAI.Storage.Registry in '..\..\source\HelpChatAI.Storage.Registry.pas',
   HelpChatAI.UiState in '..\..\source\HelpChatAI.UiState.pas',
   HelpChatAI.Icons in '..\..\source\HelpChatAI.Icons.pas',

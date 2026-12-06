@@ -309,6 +309,7 @@ begin
     // here is bds.exe: the copy gets them as the application would find
     // them, in the folder of the project.
     LClone.PanelStyleSheet := HelpChatFileInFolder(LClone.PanelStyleSheet, ABaseFolder);
+    LClone.PanelTemplateFile := HelpChatFileInFolder(LClone.PanelTemplateFile, ABaseFolder);
     LClone.PdfStyleSheet := HelpChatFileInFolder(LClone.PdfStyleSheet, ABaseFolder);
     LClone.PdfHeaderFile := HelpChatFileInFolder(LClone.PdfHeaderFile, ABaseFolder);
     LClone.PdfFooterFile := HelpChatFileInFolder(LClone.PdfFooterFile, ABaseFolder);

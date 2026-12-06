@@ -33,7 +33,7 @@ help system, so the `HelpKeyword` you already wrote keeps working.
 
 ## Documentation
 
-The [Project Site](https://ethea.it/docs/helpchatai/) has **thirty-seven pages of documentation**,
+The [Project Site](https://ethea.it/docs/helpchatai/) has **forty pages of documentation**,
 from an empty form to a working chat in the [Quick Start](https://ethea.it/docs/helpchatai/Quick-Start)
 to a step-by-step [anatomy of a conversation](https://ethea.it/docs/helpchatai/In-Depth-Conversation).
 They cover the VCL and FireMonkey components and their component editor, the providers and the
@@ -60,8 +60,8 @@ reference of every property and setting, and the FAQ.
    Some it already knows, as **skills** you only have to name: `Settings.Skills := 'forms,
    commands, records, pages'` lets it read and fill the form the user is on - every field with
    its label, type, rules and hint, data-aware ones included - press its buttons, find a record
-   of its lists and show one of its tabs, always asking first and never saving: the user
-   reviews and saves.
+   of its lists and show one of its tabs - and, in the VCL, run what its menus offer (`menus`) -
+   always asking first and never saving: the user reviews and saves.
 6. And it can **read a document the user hands it**: a paper clip next to the question box
    takes a PDF, an image or a text file. Together with an action, that is a PDF filling a
    form without anybody retyping it. Off until you turn it on, because an attachment leaves
@@ -203,7 +203,7 @@ A line that starts with `/` in the question box is a command, answered without t
 again), `/lang code` (the language of the chat), `/search words` (the pages the answer would be grounded on), `/pages` and `/doc page`,
 `/context` (the screen F1 knows), `/actions` (what the assistant can do here), `/skills` (its
 skills, what each does), `/check` (the
-configuration check), `/stats`, `/clear`, `/pdf`, `/copy`, `/attach`, `/help`. `EnabledCommands`
+configuration check), `/stats`, `/clear` (a new chat), `/rename` (the open chat), `/pdf`, `/copy`, `/attach`, `/help`. `EnabledCommands`
 on the component is the set the panel accepts: all of them by default except `/prompt`, which
 shows the instructions and excerpts the last question went with, and `/run action name=value`,
 which runs a registered action by hand (with the usual confirmation). Every answer starts with
@@ -319,6 +319,21 @@ Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue
 ```
 
 ## Release Notes ##
+
+6 Dec 2026: ver. 2.6.0
+- Chat history: the button that cleared the conversation starts a new chat, and a menu of the header lists the chats kept, to open, pin or delete one; `MaxStoredChats` (10 by default, 0 = one conversation as before), one file per chat next to the conversation file, the conversation of before becoming the first chat
+- `/rename` and a click on the new title line (`ShowChatTitle`: top, bottom or hidden) rename the open chat; the own window of the chat shows its title in the caption
+- `Chats`, `OpenChat`, `DeleteChat`, `PinChat`, `RenameChat`, the property `ChatTitle` (written, it renames the open chat) and `OnChatTitleChanged` on both components; `ClearConversation` starts a new chat
+- HelpChatAI server: a history per user, through `/api/chats` and its siblings (405 where there is none); `IHelpChatStorage` gets `hskChatIndex` and `hskChat`
+- Panel: the header and the lines shown on top (chat title, screen context) are one upper band with one shadow (`.hc-chat-top`)
+- `PanelTemplateFile` on both components: an HTML layout of the application replacing what the panel puts inside `<body>`, checked against a contract (four required elements), drawn by the configuration editor and sent to a remote server; **Export panel template...** in the component editor writes the built-in one, `/check` warns about an older one
+- Component editor: the preview of the Appearance page shows the language flag, the icon of the model, the history button and the chat title; `Greeting` is edited in a memo, the edit panel has the name and the hint over its whole width, the preview has a frame
+- New VCL skill `menus`: `list_menu_commands` and `run_menu_command` list and run the menu items and the controls bound to an action that the user can reach now, never a save
+
+4 Dec 2026: ver. 2.5.1
+- Search of the manual: a word repeated in the keywords of a page counts at most three times (`capKeywords` in `Settings.SearchRanking`, on by default). A page reached from dozens of menu items repeated a common word in its keywords - 74 times in the manual that showed it - and came before the page whose title and text are about the question, which the model then never received. Measured on that manual (153 pages): the page asked for by its title is the first result 140 times instead of 75, the one asked for by a menu item 1278 times of 1907 instead of 893. An application that wrote `SearchRanking` itself, in the form or in a configuration file, adds `capKeywords` to get it; `Score` is unchanged
+- `THelpChatDocPage.Rank`: the value the results of a search were ordered by, next to `Score`, for an `OnSearchDocs` handler and for a diagnosis; the debug log of a search writes both
+- A title written as a path with › ("Tables › Ports") has its last segment as its own title, as with ">": so two such pages with the same last segment are one title for `distinctTitles`, the whole-title bonus of `phrase` looks at that segment, and `pinHintPage` finds the page from a hint that is a path
 
 3 Dec 2026: ver. 2.5.0
 - `RegistryKey` on both components: the configuration read from the registry too, as a tree of keys - `HKEY_CURRENT_USER` after the application file, `HKEY_LOCAL_MACHINE` last, winning over everything (one configuration for every user of a Terminal Server); the configuration editor shows and edits both keys

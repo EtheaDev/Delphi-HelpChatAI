@@ -6482,6 +6482,7 @@ object MainForm: TMainForm
   end
   object HelpChat: TVclHelpChatAI
     Settings.ShowContext = cpShowBottom
+    Settings.ShowChatTitle = cpShowTop
     Settings.Provider = 'claude'
     Settings.Expertise = 
       'B2B sales and customer relationship management: leads and the sa' +
@@ -6511,7 +6512,7 @@ object MainForm: TMainForm
     Settings.Attachments.Enabled = True
     Settings.Pdf.Action = True
     Settings.Pdf.HeaderFooter = True
-    EnabledCommands = [hccHelp, hccWho, hccUse, hccLang, hccRetry, hccSearch, hccDoc, hccPages, hccContext, hccActions, hccSkills, hccCheck, hccStats, hccClear, hccPdf, hccCopy, hccAttach, hccPrompt, hccRun]
+    EnabledCommands = [hccHelp, hccWho, hccUse, hccLang, hccRetry, hccSearch, hccDoc, hccPages, hccContext, hccActions, hccSkills, hccCheck, hccStats, hccClear, hccRename, hccPdf, hccCopy, hccAttach, hccPrompt, hccRun]
     BubbleStayOnTop = True
     ImageIndex = 2
     ImageName = 'Assistant_Male'

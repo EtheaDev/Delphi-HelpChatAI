@@ -78,6 +78,7 @@ type
     [Test] procedure InMemory_TheConversationEndsWithTheSession;
     [Test] procedure Context_ReachesTheProvider;
     [Test] procedure Theme_TravelsAsCss;
+    [Test] procedure Template_TravelsWithTheSession;
     [Test] procedure UiCommand_IsNotTheServersBusiness;
     [Test] procedure Health_ReportsTheServer;
     [Test] procedure Sweep_EndsIdleSessions;
@@ -94,6 +95,7 @@ type
     [Test] procedure Profiles_EachHasItsEngine_UnknownOnesGetTheDefault;
     [Test] procedure Profiles_WithoutAHandler_TheDefaultAnswersAll;
     [Test] procedure Profiles_TheSameUser_HasOneConversationPerProfile;
+    [Test] procedure Disk_Chats_ArePerUser;
     [Test] procedure Transport_SendsTheProfile;
     [Test] procedure Relay_KeepsOfADeclarationOnlyWhatAnActionIs;
     [Test] procedure Relay_ACallWaitsForTheClient;
@@ -438,6 +440,36 @@ begin
   Assert.Contains(LPage, 'color-scheme:dark;');
 end;
 
+procedure TRemoteTests.Template_TravelsWithTheSession;
+const
+  LAYOUT = '<!-- hc-template 1 --><div class="acme">ACME</div>' +
+    '<div id="hc-body"></div><form id="hc-form"><textarea id="hc-input" name="message">' +
+    '</textarea><button id="hc-send">Go</button></form>';
+var
+  LToken, LPage: string;
+begin
+  StartServer;
+  // The file is on the client: the layout comes with the session it opens.
+  LToken := OpenSession('', TEST_APP_KEY, '&panelTemplate=' + HelpChatFormEncode(LAYOUT));
+  LPage := FClient.Get(Url('/?' + HELPCHAT_TOKEN_QUERY + '=' + LToken)).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LPage, '<div class="acme">ACME</div>');
+  Assert.Contains(LPage, 'Content-Security-Policy', 'the page around it is the server''s');
+
+  // One the panel could not work with: refused, with the session and alone.
+  Assert.AreEqual(400, Integer(Post(HELPCHAT_API_TEMPLATE,
+    'template=' + HelpChatFormEncode('<html><body>' + LAYOUT + '</body></html>'), LToken).StatusCode));
+  LToken := OpenSession('', TEST_APP_KEY, '&panelTemplate=' + HelpChatFormEncode('<p>nothing</p>'));
+  LPage := FClient.Get(Url('/?' + HELPCHAT_TOKEN_QUERY + '=' + LToken)).ContentAsString(TEncoding.UTF8);
+  Assert.DoesNotContain(LPage, 'nothing</p>');
+  Assert.Contains(LPage, 'id="hc-chats-btn"', 'the built-in layout instead');
+
+  // Changed later, as the transport posts it when the file changes.
+  Assert.AreEqual(200, Integer(Post(HELPCHAT_API_TEMPLATE,
+    'template=' + HelpChatFormEncode(LAYOUT), LToken).StatusCode));
+  LPage := FClient.Get(Url('/?' + HELPCHAT_TOKEN_QUERY + '=' + LToken)).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LPage, 'ACME');
+end;
+
 procedure TRemoteTests.UiCommand_IsNotTheServersBusiness;
 var
   LToken: string;
@@ -491,6 +523,8 @@ var
   LToken: string;
   LFiles: TArray<string>;
 begin
+  // The one conversation file of before: the history is tested apart.
+  FSettings.MaxStoredChats := 0;
   StartServer(hssDisk);
   LToken := OpenSession('ann');
   Assert.Contains(Ask(LToken, 'remember'), 'echo:remember');
@@ -564,6 +598,7 @@ var
 begin
   // Its key is its session: nobody can ask for it again, and the folder
   // only grew.
+  FSettings.MaxStoredChats := 0;
   StartServer(hssDisk);
   LToken := OpenSession('');
   Assert.Contains(Ask(LToken, 'nobody'), 'echo:nobody');
@@ -573,6 +608,90 @@ begin
   StopServer;
   Assert.AreEqual(1, Integer(Length(TDirectory.GetFiles(FFolder, '*.json'))),
     'the file of ann, and no other');
+end;
+
+procedure TRemoteTests.Disk_Chats_ArePerUser;
+
+  function Chats(const AToken: string): TJSONObject;
+  var
+    LResponse: IHTTPResponse;
+  begin
+    LResponse := Get(HELPCHAT_API_CHATS, AToken);
+    Assert.AreEqual(200, LResponse.StatusCode);
+    Result := TJSONObject.ParseJSONValue(LResponse.ContentAsString(TEncoding.UTF8)) as TJSONObject;
+  end;
+
+  function ItemCount(const AJson: TJSONObject): Integer;
+  begin
+    try
+      Result := (AJson.GetValue('items') as TJSONArray).Count;
+    finally
+      AJson.Free;
+    end;
+  end;
+
+var
+  LAnn, LAnonymous: string;
+  LJson: TJSONObject;
+  LResponse: IHTTPResponse;
+  LText: string;
+begin
+  StartServer(hssDisk);
+  LAnonymous := OpenSession('');
+  // Nobody can come back to an anonymous conversation: no history, and 405,
+  // never 403 - which the page reads as a session that is gone.
+  Assert.AreEqual(405, Get(HELPCHAT_API_CHATS, LAnonymous).StatusCode);
+  Assert.DoesNotContain(Get('/', LAnonymous).ContentAsString(TEncoding.UTF8), '"chats":true');
+
+  LAnn := OpenSession('ann');
+  Assert.AreEqual(0, ItemCount(Chats(LAnn)));
+  Assert.Contains(Ask(LAnn, 'first'), 'echo:first');
+  LJson := Chats(LAnn);
+  try
+    Assert.AreEqual('first', LJson.GetValue<string>('title'));
+    Assert.AreEqual('first', LJson.GetValue<string>('current'));
+  finally
+    LJson.Free;
+  end;
+  // The button of the panel: a new chat, the first one kept.
+  Assert.AreEqual(200, Post(HELPCHAT_API_CLEAR, '', LAnn).StatusCode);
+  Assert.Contains(Ask(LAnn, 'second'), 'echo:second');
+  Assert.AreEqual(2, ItemCount(Chats(LAnn)));
+
+  LResponse := Post(HELPCHAT_API_CHATS_OPEN, 'id=first', LAnn);
+  Assert.AreEqual(200, LResponse.StatusCode);
+  Assert.Contains(LResponse.ContentAsString(TEncoding.UTF8), 'echo:first');
+  LText := Get(HELPCHAT_API_HISTORY, LAnn).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LText, 'echo:first');
+  Assert.DoesNotContain(LText, 'echo:second');
+  Assert.AreEqual(404, Post(HELPCHAT_API_CHATS_OPEN, 'id=nobody', LAnn).StatusCode);
+  // The click on the title line: the open chat, and its file, renamed.
+  LText := Post(HELPCHAT_API_CHATS_RENAME, 'name=Renamed', LAnn).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LText, '"title":"Renamed"');
+  Assert.AreEqual(404, Post(HELPCHAT_API_CHATS_RENAME, 'name=', LAnn).StatusCode);
+
+  LText := Post(HELPCHAT_API_CHATS_PIN, 'id=second&pinned=1', LAnn).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LText, '"pinned":true');
+  // The open chat, deleted: the conversation is empty.
+  LText := Post(HELPCHAT_API_CHATS_DELETE, 'id=Renamed', LAnn).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LText, '"cleared":true');
+  Assert.AreEqual(0, FEngine.Store.Count('u:ann'));
+
+  // Another server on the same folder: the history of ann is there, and
+  // nobody else sees it.
+  StopServer;
+  FEngine.Free;
+  FEngine := THelpChatEngine.Create(FSettings);
+  StartServer(hssDisk);
+  LAnn := OpenSession('ann');
+  LJson := Chats(LAnn);
+  try
+    Assert.AreEqual(1, (LJson.GetValue('items') as TJSONArray).Count);
+    Assert.AreEqual('second', (LJson.GetValue('items') as TJSONArray).Items[0].GetValue<string>('id'));
+  finally
+    LJson.Free;
+  end;
+  Assert.AreEqual(0, ItemCount(Chats(OpenSession('zoe'))));
 end;
 
 procedure TRemoteTests.KeyToFileName_IsSafeAndStable;
@@ -816,6 +935,8 @@ var
   LDefault, LOrders: string;
   LFiles: TArray<string>;
 begin
+  // The one conversation file of before: the history is tested apart.
+  FSettings.MaxStoredChats := 0;
   StartServer(hssDisk, True);
   LDefault := OpenSession('bob');
   LOrders := OpenSession('bob', TEST_APP_KEY, '&profile=Orders');

@@ -78,6 +78,7 @@ uses
   HelpChatAI.Messages,
   HelpChatAI.Theme,
   HelpChatAI.Engine,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Html,
   HelpChatAI.DocPages,
   HelpChatAI.Transport,
@@ -131,6 +132,7 @@ type
     FThemeCss: string;
     FAssistantName: string;
     FAssistantIcon: string;
+    FPanelTemplate: string;
     FEnabledCommands: THelpChatCommands;
     FActions: IHelpChatActionInvoker;
     FRelay: THelpChatActionRelay;
@@ -173,6 +175,12 @@ type
     procedure SetAssistant(const AName, AIcon: string);
     function GetAssistantName: string;
     function GetAssistantIcon: string;
+    /// <summary>The layout of the panel of this client, what goes inside
+    /// <c>&lt;body&gt;</c>; empty = the built-in one. The caller checks it
+    /// (<c>THelpChatPanel.TemplateError</c>): the page is rendered with
+    /// it as it is.</summary>
+    procedure SetPanelTemplate(const AHtml: string);
+    function GetPanelTemplate: string;
     /// <summary>The slash commands this session accepts: <c>/api/commands</c>
     /// lists them and <c>/api/command</c> answers 403 to the others. A new
     /// session has the defaults without <c>run</c>.</summary>
@@ -343,6 +351,14 @@ type
     /// a server inside the application's own process, whose page talks to
     /// nobody else.</summary>
     function HostMayRunAnyCommand: Boolean; virtual;
+    /// <summary>The chat history of the conversation of ASession: the one of
+    /// its engine here (the local server), the one the server keeps for its
+    /// user on a remote server. <c>History</c> nil = none: the endpoints of
+    /// the chats answer 405 and the page shows no button.</summary>
+    function ChatsFor(const ASession: THelpChatServerSession): THelpChatChats; virtual;
+    /// <summary>The chats as <see cref="HELPCHAT_API_CHATS" /> describes them.</summary>
+    function ChatListJson(const AEngine: THelpChatEngine; const AChats: THelpChatChats;
+      const ACleared: Boolean = False): string;
     /// <summary>The models of the engine, as the page builds its badge and its
     /// menu from them. The name of the method and of its endpoint
     /// (<c>/api/assistants</c>) are those of 1.6, kept because they are the
@@ -407,6 +423,7 @@ type
     FContext: THelpChatContext;
     FAssistantName: string;
     FAssistantIcon: string;
+    FPanelTemplate: string;
     FEnabledCommands: THelpChatCommands;
     FActions: IHelpChatActionInvoker;
     FOnUiCommand: THelpChatUiCommandEvent;
@@ -442,6 +459,8 @@ type
     procedure SetAssistant(const AName, AIconDataUri: string);
     function GetAssistantName: string;
     function GetAssistantIcon: string;
+    procedure SetPanelTemplate(const AHtml: string);
+    function GetPanelTemplate: string;
     procedure SetEnabledCommands(const ACommands: THelpChatCommands);
     function GetEnabledCommands: THelpChatCommands;
     procedure SetActions(const AActions: IHelpChatActionInvoker);
@@ -471,6 +490,7 @@ uses
   System.NetEncoding,
   System.StrUtils,
   System.JSON,
+  System.DateUtils,
   HelpChatAI.Settings,
   HelpChatAI.Log,
   HelpChatAI.Icons,
@@ -705,6 +725,26 @@ begin
   FLock.Enter;
   try
     Result := FAssistantIcon;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure THelpChatServerSession.SetPanelTemplate(const AHtml: string);
+begin
+  FLock.Enter;
+  try
+    FPanelTemplate := AHtml;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function THelpChatServerSession.GetPanelTemplate: string;
+begin
+  FLock.Enter;
+  try
+    Result := FPanelTemplate;
   finally
     FLock.Leave;
   end;
@@ -1051,6 +1091,7 @@ begin
   Result.DocBaseUrl := LEngine.Settings.DocBaseUrl;
   Result.AssistantName := ASession.GetAssistantName;
   Result.AssistantIcon := ASession.GetAssistantIcon;
+  Result.BodyTemplate := ASession.GetPanelTemplate;
   // The clip is offered only when both halves agree: the application allows
   // attachments and the provider of the model in use can actually read one.
   Result.AttachmentsEnabled := LEngine.Settings.Attachments.Enabled and
@@ -1058,6 +1099,49 @@ begin
   Result.AttachMaxKB := LEngine.Settings.Attachments.MaxSizeKB;
   Result.AttachAccept := HelpChatAcceptedExtensions;
   Result.PdfEnabled := LEngine.Settings.Pdf.Enabled;
+  Result.ChatsAvailable := ChatsFor(ASession).Available;
+  Result.ChatTitle := LEngine.Settings.ShowChatTitle;
+end;
+
+function THelpChatHttpServerBase.ChatsFor(
+  const ASession: THelpChatServerSession): THelpChatChats;
+begin
+  Result := EngineOf(ASession).ChatsOf(ASession.ConversationKey);
+end;
+
+function THelpChatHttpServerBase.ChatListJson(const AEngine: THelpChatEngine;
+  const AChats: THelpChatChats; const ACleared: Boolean): string;
+var
+  LRoot, LItem: TJSONObject;
+  LItems: TJSONArray;
+  LInfo: THelpChatChatInfo;
+  LCurrent: string;
+begin
+  LRoot := TJSONObject.Create;
+  try
+    LItems := TJSONArray.Create;
+    LCurrent := '';
+    for LInfo in AEngine.ChatList(AChats) do
+    begin
+      LItem := TJSONObject.Create;
+      LItem.AddPair('id', LInfo.Id);
+      LItem.AddPair('title', LInfo.Title);
+      LItem.AddPair('updated', DateToISO8601(LInfo.Updated, False));
+      LItem.AddPair('pinned', TJSONBool.Create(LInfo.Pinned));
+      LItem.AddPair('current', TJSONBool.Create(LInfo.Current));
+      if LInfo.Current then
+        LCurrent := LInfo.Id;
+      LItems.Add(LItem);
+    end;
+    LRoot.AddPair('title', AEngine.ChatTitle(AChats));
+    LRoot.AddPair('current', LCurrent);
+    if ACleared then
+      LRoot.AddPair('cleared', TJSONBool.Create(True));
+    LRoot.AddPair('items', LItems);
+    Result := LRoot.ToJSON;
+  finally
+    LRoot.Free;
+  end;
 end;
 
 function THelpChatHttpServerBase.HandleRoute(const ADocument: string;
@@ -1223,6 +1307,8 @@ var
   LEngine: THelpChatEngine;
   LRelay: THelpChatActionRelay;
   LOutcome: THelpChatActionOutcome;
+  LChats: THelpChatChats;
+  LCleared: Boolean;
 begin
   // The engine of this session: on a remote server, the one of its profile.
   LEngine := EngineOf(ASession);
@@ -1295,8 +1381,56 @@ begin
 
   else if (ADocument = HELPCHAT_API_CLEAR) and LIsPost then
   begin
-    LEngine.Clear(LKey);
+    // With a chat history the conversation is not lost: it stays a chat of
+    // the history, and an empty one starts.
+    LEngine.NewChat(ChatsFor(ASession));
     WriteHtml(AResponseInfo, HelpChatRenderGreeting(LEngine.Greeting));
+  end
+
+  else if ADocument.StartsWith(HELPCHAT_API_CHATS) then
+  begin
+    // Not 403 when there is no history: that is a session that is gone.
+    LChats := ChatsFor(ASession);
+    if not LChats.Available then
+      WriteStatus(AResponseInfo, 405)
+    else if (ADocument = HELPCHAT_API_CHATS) and not LIsPost then
+      WriteJson(AResponseInfo, ChatListJson(LEngine, LChats))
+    else if (ADocument = HELPCHAT_API_CHATS_OPEN) and LIsPost then
+    begin
+      if ASession.Ended then
+        WriteStatus(AResponseInfo, 403)
+      else if LEngine.OpenChat(LChats, FormField(LBody, 'id')) then
+        WriteHtml(AResponseInfo, LEngine.RenderHistoryHtml(LKey))
+      else
+        WriteStatus(AResponseInfo, 404);
+    end
+    else if (ADocument = HELPCHAT_API_CHATS_DELETE) and LIsPost then
+    begin
+      // The open chat, deleted: the conversation is empty, and the page
+      // shows the greeting.
+      LCleared := SameText(LChats.History.CurrentId(LChats.Profile, LChats.Key),
+        FormField(LBody, 'id'));
+      if LEngine.DeleteChat(LChats, FormField(LBody, 'id')) then
+        WriteJson(AResponseInfo, ChatListJson(LEngine, LChats, LCleared))
+      else
+        WriteStatus(AResponseInfo, 404);
+    end
+    else if (ADocument = HELPCHAT_API_CHATS_PIN) and LIsPost then
+    begin
+      if LEngine.PinChat(LChats, FormField(LBody, 'id'), FormField(LBody, 'pinned') = '1') then
+        WriteJson(AResponseInfo, ChatListJson(LEngine, LChats))
+      else
+        WriteStatus(AResponseInfo, 404);
+    end
+    else if (ADocument = HELPCHAT_API_CHATS_RENAME) and LIsPost then
+    begin
+      if LEngine.RenameChat(LChats, '', FormField(LBody, 'name')) then
+        WriteJson(AResponseInfo, ChatListJson(LEngine, LChats))
+      else
+        WriteStatus(AResponseInfo, 404);
+    end
+    else
+      WriteStatus(AResponseInfo, 404);
   end
 
   else if (ADocument = HELPCHAT_API_DOC) and not LIsPost then
@@ -1340,6 +1474,21 @@ begin
     WriteHtml(AResponseInfo, '');
   end
 
+  else if (ADocument = HELPCHAT_API_TEMPLATE) and LIsPost then
+  begin
+    // The layout of the client: refused when the panel could not work with
+    // it, as the component refuses it at activation. The page around it,
+    // its policy first, stays the server's.
+    LValue := FormField(LBody, 'template');
+    if (LValue <> '') and (THelpChatPanel.TemplateError(LValue) <> '') then
+      WriteStatus(AResponseInfo, 400)
+    else
+    begin
+      ASession.SetPanelTemplate(LValue);
+      WriteHtml(AResponseInfo, '');
+    end;
+  end
+
   else if (ADocument = HELPCHAT_API_COMMANDS) and not LIsPost then
     WriteJson(AResponseInfo, HelpChatCommandsToJson(ASession.GetEnabledCommands,
       LEngine.ActiveLanguage))
@@ -1372,6 +1521,8 @@ begin
       LCmdRequest.Language := LEngine.ActiveLanguage;
       LCmdRequest.Enabled := ASession.GetEnabledCommands;
       LCmdRequest.Actions := ASession.GetActions;
+      LCmdRequest.Chats := ChatsFor(ASession);
+      LCmdRequest.PanelTemplate := ASession.GetPanelTemplate;
       LJson := TJSONObject.Create;
       try
         LAnswer := HelpChatRunCommand(LEngine, LCmdRequest);
@@ -1505,6 +1656,9 @@ begin
   else if ADocument.StartsWith(HELPCHAT_API_UI) and LIsPost then
   begin
     LId := ADocument.Substring(HELPCHAT_API_UI.Length).Trim(['/']).ToLower;
+    // The one command with an argument: the title of the open chat.
+    if LId = HELPCHAT_UI_CHAT then
+      LId := LId + HELPCHAT_UI_ARG_SEPARATOR + FormField(ARequestInfo.QueryParams, 'title');
     if (LId = '') or not HandleUiCommand(ASession, LId) then
       WriteStatus(AResponseInfo, 404)
     else
@@ -1634,6 +1788,7 @@ begin
   FSession.SetContext(GetContext);
   FSession.SetThemeCss(GetTheme.ToCss);
   FSession.SetAssistant(GetAssistantName, GetAssistantIcon);
+  FSession.SetPanelTemplate(GetPanelTemplate);
   FSession.SetEnabledCommands(GetEnabledCommands);
   FSession.SetActions(GetActions);
   // The page talks to the host through this same server.
@@ -1729,6 +1884,28 @@ begin
   end;
   if Assigned(FSession) then
     FSession.SetAssistant(AName, AIconDataUri);
+end;
+
+procedure THelpChatLocalServer.SetPanelTemplate(const AHtml: string);
+begin
+  FLock.Enter;
+  try
+    FPanelTemplate := AHtml;
+  finally
+    FLock.Leave;
+  end;
+  if Assigned(FSession) then
+    FSession.SetPanelTemplate(AHtml);
+end;
+
+function THelpChatLocalServer.GetPanelTemplate: string;
+begin
+  FLock.Enter;
+  try
+    Result := FPanelTemplate;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 procedure THelpChatLocalServer.SetEnabledCommands(const ACommands: THelpChatCommands);

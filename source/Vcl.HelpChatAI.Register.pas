@@ -192,6 +192,7 @@ implementation
 uses
   System.SysUtils,
   System.UITypes,
+  System.IOUtils,
   Winapi.Windows,
   Winapi.ShellApi,
   Vcl.Controls,
@@ -203,6 +204,7 @@ uses
   HelpChatAI.Settings,
   HelpChatAI.Provider,
   HelpChatAI.Diagnostics,
+  HelpChatAI.Panel,
   Vcl.HelpChatAI,
   Vcl.HelpChatAI.Bubble,
   Vcl.HelpChatAI.DesignPreview,
@@ -231,6 +233,7 @@ resourcestring
   SHelpChatVerbTest = '&Test HelpChat...';
   SHelpChatVerbCheck = '&Check configuration...';
   SHelpChatVerbIndex = '&Rebuild documentation index...';
+  SHelpChatVerbTemplate = '&Export panel template...';
   SHelpChatVerbAbout = 'Ver. %s - (c) Ethea S.r.l. - Open Web Help...';
   SHelpChatCheckOk = 'HelpChat is ready to run with this configuration.';
   SHelpChatCheckFailed = 'HelpChat cannot run with this configuration:';
@@ -402,9 +405,64 @@ begin
     Result := nil;
 end;
 
+/// <summary>Writes the built-in layout of the panel to a file the developer
+/// picks - the starting point of a <c>PanelTemplateFile</c> - and asks
+/// whether the component should use it. True with the name to give the
+/// property: relative to the output folder of the project, which is where the
+/// application resolves it. The FireMonkey design package has the same lines,
+/// for the reason it has the other design-time helpers.</summary>
+function ExportPanelTemplate(const ACurrent, AComponentName: string;
+  out ANewName: string): Boolean;
+var
+  LDialog: TSaveDialog;
+  LBaseFolder, LFile, LCurrent: string;
+begin
+  Result := False;
+  ANewName := '';
+  LBaseFolder := HelpChatDesignBaseFolder;
+  LCurrent := HelpChatFileInFolder(ACurrent, LBaseFolder);
+  LDialog := TSaveDialog.Create(nil);
+  try
+    LDialog.Title := 'Export the panel template';
+    LDialog.Filter := 'HTML files (*.html)|*.html|All files (*.*)|*.*';
+    LDialog.DefaultExt := 'html';
+    LDialog.Options := LDialog.Options + [ofOverwritePrompt, ofPathMustExist];
+    if LCurrent <> '' then
+      LDialog.FileName := LCurrent
+    else
+    begin
+      LDialog.InitialDir := LBaseFolder;
+      LDialog.FileName := 'panel-template.html';
+    end;
+    if not LDialog.Execute then
+      Exit;
+    LFile := LDialog.FileName;
+  finally
+    LDialog.Free;
+  end;
+  // UTF-8 without a BOM: a file meant to be edited by hand, in any editor.
+  TFile.WriteAllBytes(LFile, TEncoding.UTF8.GetBytes(THelpChatPanel.DefaultTemplate));
+  if (LCurrent <> '') and SameText(LCurrent, LFile) then
+  begin
+    MessageDlg(Format('The built-in layout of the panel was written to %s.', [LFile]),
+      mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  if MessageDlg(Format('The built-in layout of the panel was written to %s.' + sLineBreak +
+    sLineBreak + 'Use it as the PanelTemplateFile of %s? The panel looks the same ' +
+    'until the file is changed.', [LFile, AComponentName]), mtConfirmation,
+    [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  if LBaseFolder <> '' then
+    ANewName := ExtractRelativePath(IncludeTrailingPathDelimiter(LBaseFolder), LFile)
+  else
+    ANewName := LFile;
+  Result := True;
+end;
+
 function TVclHelpChatComponentEditor.GetVerbCount: Integer;
 begin
-  Result := 5;
+  Result := 6;
 end;
 
 function TVclHelpChatComponentEditor.GetVerb(Index: Integer): string;
@@ -414,7 +472,8 @@ begin
     1: Result := SHelpChatVerbTest;
     2: Result := SHelpChatVerbCheck;
     3: Result := SHelpChatVerbIndex;
-    4: Result := Format(SHelpChatVerbAbout, [HELPCHAT_VERSION]);
+    4: Result := SHelpChatVerbTemplate;
+    5: Result := Format(SHelpChatVerbAbout, [HELPCHAT_VERSION]);
   else
     Result := '';
   end;
@@ -424,6 +483,7 @@ procedure TVclHelpChatComponentEditor.ExecuteVerb(Index: Integer);
 var
   LChat: TComponent;
   LIssues: THelpChatIssues;
+  LNewName: string;
 begin
   LChat := GetChat;
   case Index of
@@ -475,6 +535,13 @@ begin
       if Assigned(LChat) then
         HelpChatDesignRebuildIndex(TVclHelpChatAI(LChat));
     4:
+      if Assigned(LChat) and ExportPanelTemplate(TVclHelpChatAI(LChat).PanelTemplateFile,
+         LChat.Name, LNewName) then
+      begin
+        TVclHelpChatAI(LChat).PanelTemplateFile := LNewName;
+        Designer.Modified;
+      end;
+    5:
       ShellExecute(0, 'open', PChar(HELPCHAT_DOCS_URL), nil, nil, SW_SHOWNORMAL);
   end;
 end;

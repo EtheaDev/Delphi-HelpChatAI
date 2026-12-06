@@ -23,7 +23,8 @@ Ext/MarkdownProcessor/    the Ethea MarkdownProcessor: two svn:externals (Packag
 Ext/DCPcrypt/            svn:external of ^/../DCPcrypt/trunk, used by the CRM demo alone
                          (uAppSecret) and by no package of the library: it is what the
                          example of an encrypted API key is built with
-resources/               panel.html / panel.css / panel.js / htmx.min.js, print.css and the two
+resources/               panel.html (the page, {{BODY}}) / panel-body.html (the layout a
+                         PanelTemplateFile replaces) / panel.css / panel.js / htmx.min.js, print.css and the two
                          bands print-header.html / print-footer.html, HelpChatAI.Assistant.rc and
                          HelpChatAI.Splash.rc -> Tools\BuildResources.cmd
 Redist/WebView2/         WebView2Loader.dll x86/x64 (Microsoft, NuGet 1.0.3296.44), copied next to demos
@@ -770,6 +771,34 @@ the edit on every version, not on the one that happens to be open.
   close the element: a remote client posts it). `--hc-radius` is the one variable no theme
   sets, so a stylesheet owns it. The classes `hc-chat-*` are the contract such a file relies
   on: renaming one is a breaking change, to be written in the release notes.
+- **The layout is the application's too, the page around it never.** (2.6) `panel.html` is
+  the shell - CSP, styles, theme, htmx, `panel.js` - with `{{BODY}}`; `panel-body.html`
+  (`HELPCHAT_PANEL_BODY` in `HelpChatAI.Panel.rc`) is the default layout, and
+  `PanelTemplateFile` (both components, read at activation like `PanelStyleSheet`, relative
+  to the exe, in `Assign`) replaces it. The contract lives in `HelpChatAI.Panel`:
+  `HELPCHAT_PANEL_TEMPLATE_VERSION` (the `<!-- hc-template N -->` line, raised when an element
+  a layout should offer is added), `HELPCHAT_PANEL_REQUIRED_IDS` (hc-body, hc-form, hc-input,
+  hc-send) and `HELPCHAT_PANEL_OPTIONAL_IDS`. `TemplateError` refuses a whole page and a
+  missing required id - **comments stripped first**: the comment of the default layout names
+  `<body>` and was refused by its own check - and `PanelTemplate(file)` raises
+  `EHelpChatConfigError` with it; `TemplateIssues` only warns (no version line, newer, older
+  with the optional ids it lacks: `/check`, `HelpChatCheckPanelTemplate[Text]`). The body is
+  filled apart (`FillBody`) with **only** TITLE, ICON, API_BASE and the `L_*` labels, the
+  name last (a client sets it, and nothing may scan it after), and goes into the page last,
+  so a placeholder written in a template is never expanded by the shell. `panel.js` reads an
+  optional element through `part()`, a detached hidden element when it is missing (no
+  `hc-doc` = `HC.docs` false). It travels like the theme: `SetPanelTemplate` on the
+  transport and the session (`THelpChatPanelOptions.BodyTemplate`), `panelTemplate=` with
+  `POST /session` (an invalid one ignored) and `POST /api/template` (400 when invalid, empty
+  = built-in). The verb **Export panel template...** (4; About moved to 5) writes the default
+  as UTF-8 without BOM and offers the path relative to the output folder; `AppearancePreview`
+  takes `ATemplateFile`. The CSP allows inline scripts, so a template script runs - the
+  application's own page; on a remote server only for the session that sent it.
+- **The upper band is one container.** `.hc-chat-top` wraps the header and the lines shown on
+  top and carries the one shadow: the title line put under a header that had its own shadow
+  looked inside the conversation. `placeLine(line, where)` moves `#hc-chat-name` and
+  `#hc-context` between `.hc-chat-top` and `.hc-chat-footer` (before `#hc-form`): on top the
+  title first, at the bottom the title last, the context always between it and the box.
 - **The WebView is confined.** `TVclHelpChatAIPanel` cancels every navigation outside the
   panel origin and hands the link to `OnOpenLink`, else opens http(s)/mailto links in the
   system browser; new windows likewise. `panel.js` never lets a link navigate the panel:
@@ -1111,7 +1140,16 @@ the edit on every version, not on the one that happens to be open.
   phrase and whole title (`HELPCHAT_PHRASE_WEIGHT`, `HELPCHAT_TITLE_MATCH_WEIGHT`), the
   unstemmed word in the title (`HELPCHAT_EXACT_WEIGHT`, 6: at 3 the case of the issue was not
   solved), distinct leaf titles first, the hint once per word and shared beyond
-  `HELPCHAT_HINT_BUDGET` words, the page of the hint pinned first. The empty set is the
+  `HELPCHAT_HINT_BUDGET` words, the page of the hint pinned first, and (`hsrCapKeywords`,
+  on by default) the keyword hits of a word capped at `HELPCHAT_KEYWORD_HITS_CAP` as the
+  body hits are - the menu paths gathered for one page repeated a common word 74 times and
+  buried the page about the question; the raw `Score` stays uncapped, and
+  `THelpChatDocPage.Rank` is the value that decided the order. The cap is 3, measured on
+  the index of that application (153 pages, the title of each page asked as a question, and
+  each of its 1907 menu entries): first hits 75 and 893 without it, 146/1136 at 1, 144/1260
+  at 2, 140/1278 at 3, 133/1276 at 5 - a cap helps the menu entries too, and below 3 they
+  start to pay. The leaf of a title is what follows its last `>` or `›` (`LeafOf`), as the
+  table of contents splits a menu path. The empty set is the
   ranking of 2.2 byte for byte (checked against the BASE of the unit). **The pin is off by
   default**: it took the first place from "Exporting the grid" asked on the Orders screen
   (the engine test, and docsearch shows one page), and cost one first hit on the CRM
@@ -1386,6 +1424,20 @@ the edit on every version, not on the one that happens to be open.
   in `HelpChatAI.Skills.Screen`, and `Items` are split at the tab into text and value **only
   with a published `MapList` True** - a standard `TDBComboBox` stores the whole item.
   FireMonkey has none of the three yet.
+- **The skill `menus` starts from the action, not from the control.** (2.6, VCL)
+  `list_menu_commands`/`run_menu_command`: every component with a published `Action`
+  holding a `TBasicAction` (RTTI, `HelpChatPropObject`: a third-party control too) - owned
+  by the form or its frames, or parented only - reachable now: a windowed control that
+  `CanFocus`, a graphic one shown and enabled up to the form, an item of the menu bar of the
+  form (of the MDI main form for a child) visible and enabled up to the bar, no line, no
+  submenu; a popup menu never. **One entry per action**, asked once (`Update` first, as the
+  VCL does before a menu drops down), id the action's name, caption the path of the item
+  ("File > Export"). The rules of `commands` apply to the action (`ActionMovesWhileEditing`,
+  the bind navigator actions, `IsSave`), and `OnCommand` decides last
+  (`THelpChatVclCommand.Component`/`Action`). Run as the user would: the `Click` of the item
+  or control, queued. The framework half is `THelpChatScreen.ActionCommands`/
+  `RunActionCommand` with `SupportsActionCommands` on the provider: FireMonkey answers no,
+  so there `TMenusSkill.Supports` is False and the skill adds nothing.
 - **A table of contents may be a table of menu paths.** (same request) `ParseToc` decodes the
   target of a link (`HelpChatDecodeUrlPath`; the entry is kept under the raw key too, for a
   file really named with `%20`) and, in a table row whose first cell holds no link, takes the
@@ -1651,7 +1703,11 @@ the edit on every version, not on the one that happens to be open.
   FireMonkey one selects. `Execute` receives the component too, for what is not in its
   settings (the icon, `PanelStyleSheet`). The Appearance page draws the panel with
   `AppearancePreview` (`THelpChatPanel.PreviewPage`: the page with a sample conversation in
-  place of the history request) in a browser of its own - `TEdgeBrowser` /`TWebBrowser`,
+  place of the history request; the title line through `WithChatTitleLine`, and the flag,
+  the model icon and the history button - which the page asks its server for - through
+  `WithHeaderButtons`, a script generated at the end of the body with the SVG of the
+  resources as strings: `panel.js` knows nothing of the preview, its requests fail and leave
+  the buttons as the script set them) in a browser of its own - `TEdgeBrowser` /`TWebBrowser`,
   created in code once the WebView2 loader is reachable, never the panel of the component,
   which lets nothing but its server navigate it. **A WebView2 created before the window is
   shown stays blank**, so the first preview is drawn from `DoShow` with `TThread.ForceQueue`
@@ -1692,6 +1748,39 @@ the edit on every version, not on the one that happens to be open.
   value it cannot show (`REG_BINARY`, an untouched `REG_EXPAND_SZ`) left alone. The CRM demo uses both
   (`Software\Ethea\HelpChatAI\CRMDemo\VCL`/`FMX`), and its activation window writes the
   key there (`AppSecretStorePlace`).
+- **A conversation is one of several chats, and the history is files.** (2.6)
+  `HelpChatAI.ChatHistory` (RTL): `THelpChatChatHistory` over an `IHelpChatStorage` with the
+  kinds `hskChatIndex` (key = owner) and `hskChat` (`HelpChatChatKey`: owner + '|' + id):
+  `index.json` (version, `current`, the chats) and one `<id>.json` per chat, in the format of
+  the conversation file, in `Settings.ResolveChatFolder` (`helpchatai-chats[-<Profile>]` next
+  to the conversation file). A chat is titled by its first question (`TitleOf`: lines joined,
+  blanks collapsed, cut at a word to 60) or by `/rename`; its id is the title as a file name
+  (`FileNameOf`: invalid characters blanked, no dot or blank at the end, a device name
+  prefixed, 'index' reserved, " (2)" for a duplicate), so a rename renames the file. Pruning:
+  past `MaxStoredChats` (10; 0 = no history, -1 = all) the oldest that is neither pinned nor
+  open goes; pinned ones are not counted. **The first start with a history makes the
+  conversation file the first chat** (`RestoreChat`), and writes no conversation file after.
+  No history - and the page no button, `/api/chats*` 405, never 403 - with
+  `PersistConversation` False, `MaxStoredChats` 0, a `Settings.Storage` that takes
+  conversations but not both chat kinds (the chats are never split between a storage and
+  the files), or an anonymous remote session (`s:<session>`); the registry storage takes
+  state and UI only, so with it the chats stay files. The remote server keeps one per user
+  only when it persists (`disk`, or a `StorageProvider` with the chat kinds), the folder
+  being the conversation file without its extension (`ChatFolder`). `/api/clear` is
+  `NewChat`; `/api/chats`, `/open`, `/delete` (`cleared` when it was the open one), `/pin`,
+  `/rename` (`name=`). The page raises the UI command `chat` (`HELPCHAT_UI_CHAT`, title after
+  the tab) whenever the title changes, and the components put "caption - title" on their own
+  window only, never on a `Container`. `ShowChatTitle` (like `ShowContext`) shows
+  `#hc-chat-name`, and a click on it edits it in place (Enter/blur saves, Escape cancels).
+  Component methods: `Chats`, `OpenChat`, `DeleteChat`, `PinChat`, `RenameChat` (local
+  engine only; `ChatsLocal`), `ClearConversation` = new chat. **`ChatTitle` is a public
+  property, never a setting**: it is the state of the open chat (kept in `index.json`), so a
+  form file or a configuration must not carry it. Read, the engine's title (remote: the one
+  the page reported with the UI command `chat`, `FChatTitle`); written, `RenameChat` (remote:
+  `window.hcRenameChat` in the page). `OnChatTitleChanged` fires from `ChatTitleChanged` only
+  when the title differs from `FChatTitle`, which every method that changes the chat calls
+  at once - so the UI command that follows from the page fires nothing a second time. `hccRename` is in the
+  default commands - a form file that lists `EnabledCommands` (the demos) must add it.
 - **Defaults live once** in `HelpChatAI.Settings` constants (`HELPCHAT_DEF_*`). Settings also
   load/save as JSON (`helpchatai.json`: app file next to the exe, then per-user file in
   `%APPDATA%\<Exe>`); a new property must be added to `Assign`, `LoadFromJSON`, `SaveToJSON`

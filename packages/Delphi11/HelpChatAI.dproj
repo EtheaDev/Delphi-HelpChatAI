@@ -70,6 +70,7 @@
         <DCCReference Include="..\..\source\HelpChatAI.Messages.pas"/>
         <DCCReference Include="..\..\source\HelpChatAI.Assistant.pas"/>
         <DCCReference Include="..\..\source\HelpChatAI.Storage.pas"/>
+        <DCCReference Include="..\..\source\HelpChatAI.ChatHistory.pas"/>
         <DCCReference Include="..\..\source\HelpChatAI.Storage.Registry.pas"/>
         <DCCReference Include="..\..\source\HelpChatAI.UiState.pas"/>
         <DCCReference Include="..\..\source\HelpChatAI.Icons.pas"/>

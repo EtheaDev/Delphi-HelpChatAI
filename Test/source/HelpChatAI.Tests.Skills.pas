@@ -56,6 +56,7 @@ type
     [Test] procedure Action_OnDisplay_ReplacesSummaryAndValues;
     [Test] procedure Helpers_ParseWhatTheModelWrites;
     [Test] procedure SkillActionNames_AreFoundByName;
+    [Test] procedure Menus_IsRegistered_AndAddsItsTwoActions;
   end;
 
   [TestFixture]
@@ -113,6 +114,8 @@ type
     [Test] procedure DataAware_MapList_SplitsTextAndValue;
     [Test] procedure DataAware_Adapter_CanBeInherited;
     [Test] procedure PropHelpers_ReadPublishedProperties;
+    [Test] procedure Menus_ListWhatIsBoundToAnAction_AndCanBeReached;
+    [Test] procedure Menus_RunTheItem_AsTheUserWould;
   end;
 
 implementation
@@ -122,7 +125,7 @@ uses
   System.TypInfo, FireDAC.Comp.DataSet, FireDAC.Stan.Intf,
   HelpChatAI.Actions, HelpChatAI.Skills, HelpChatAI.Skills.Screen, HelpChatAI.Settings, HelpChatAI.Diagnostics,
   HelpChatAI.Messages,
-  Vcl.Buttons,
+  Vcl.Buttons, Vcl.Menus,
   Vcl.HelpChatAI.Skills;
 
 { TSkillRegistryTests }
@@ -135,6 +138,30 @@ begin
   Assert.IsTrue(HelpChatIsSkillRegistered('pages'));
   Assert.IsFalse(HelpChatIsSkillRegistered('telepathy'));
   Assert.AreNotEqual('', HelpChatSkillDescription('forms'));
+end;
+
+procedure TSkillRegistryTests.Menus_IsRegistered_AndAddsItsTwoActions;
+var
+  LBroker: THelpChatActionBroker;
+  LRef: IHelpChatActionInvoker;
+  LSet: THelpChatSkillSet;
+begin
+  Assert.IsTrue(HelpChatIsSkillRegistered(HELPCHAT_SKILL_MENUS));
+  Assert.AreNotEqual('', HelpChatSkillDescription(HELPCHAT_SKILL_MENUS));
+  LBroker := THelpChatActionBroker.Create;
+  LRef := LBroker;
+  LSet := THelpChatSkillSet.Create;
+  try
+    LSet.Attach(nil, LBroker, ['commands']);
+    Assert.IsNull(LBroker.Find('list_menu_commands'), 'not named: an application sees what it saw');
+    LSet.Attach(nil, LBroker, ['commands', 'menus']);
+    Assert.IsNotNull(LBroker.Find('list_menu_commands'));
+    Assert.IsNotNull(LBroker.Find('run_menu_command'));
+    Assert.IsFalse(LBroker.Find('list_menu_commands').Confirm, 'listing changes nothing');
+    Assert.IsTrue(LBroker.Find('run_menu_command').Confirm, 'running asks');
+  finally
+    LSet.Free;
+  end;
 end;
 
 procedure TSkillRegistryTests.SkillSet_AddsTheActions_AndTakesThemAway;
@@ -1888,6 +1915,208 @@ begin
   finally
     LCombo.Free;
     LSource.Free;
+  end;
+end;
+
+{ menus }
+
+type
+  // A control of a third party with an Action of its own (TwwButton,
+  // TfcShapeBtn): no class the skills know, found through RTTI.
+  TFakeActionControl = class(TCustomControl)
+  published
+    property Action;
+    property Caption;
+    property TabStop default True;
+  end;
+
+  TMenuProbe = class
+  public
+    Runs: TStringList;
+    Senders: TList<TObject>;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Execute(Sender: TObject);
+  end;
+
+constructor TMenuProbe.Create;
+begin
+  inherited;
+  Runs := TStringList.Create;
+  Senders := TList<TObject>.Create;
+end;
+
+destructor TMenuProbe.Destroy;
+begin
+  Runs.Free;
+  Senders.Free;
+  inherited;
+end;
+
+procedure TMenuProbe.Execute(Sender: TObject);
+begin
+  Runs.Add(TComponent(Sender).Name);
+  if Sender is TBasicAction then
+    Senders.Add(TBasicAction(Sender).ActionComponent);
+end;
+
+function NewAction(const AList: TActionList; const AName, ACaption: string;
+  const AProbe: TMenuProbe): TAction;
+begin
+  Result := TAction.Create(AList.Owner);
+  Result.Name := AName;
+  Result.Caption := ACaption;
+  Result.ActionList := AList;
+  Result.OnExecute := AProbe.Execute;
+end;
+
+function NewItem(const AParent: TMenuItem; const ACaption: string; const AAction: TBasicAction = nil): TMenuItem;
+begin
+  Result := TMenuItem.Create(AParent.Owner);
+  if Assigned(AAction) then
+    Result.Action := AAction
+  else
+    Result.Caption := ACaption;
+  AParent.Add(Result);
+end;
+
+procedure BuildMenuForm(const AForm: TForm; const AProbe: TMenuProbe);
+var
+  LActions: TActionList;
+  LMenu: TMainMenu;
+  LPopup: TPopupMenu;
+  LFile, LTools, LHiddenItem: TMenuItem;
+  LPages: TPageControl;
+  LFront, LBack: TTabSheet;
+  LButton: TButton;
+  LSpeed: TSpeedButton;
+  LThird: TFakeActionControl;
+  LDisabled: TAction;
+begin
+  AForm.Caption := 'Orders';
+  AForm.Position := poDesigned;
+  AForm.SetBounds(-3000, 100, 600, 400);
+  LActions := TActionList.Create(AForm);
+  NewAction(LActions, 'actExport', 'Export to Excel', AProbe).ShortCut := ShortCut(Ord('E'), [ssCtrl]);
+  NewAction(LActions, 'actStore', 'Save', AProbe);
+  NewAction(LActions, 'actHidden', 'Hidden item', AProbe);
+  NewAction(LActions, 'actTool', 'Recalculate', AProbe);
+  NewAction(LActions, 'actOnBackTab', 'On the back tab', AProbe);
+  NewAction(LActions, 'actSpeed', 'Print', AProbe);
+  NewAction(LActions, 'actThird', 'Send by mail', AProbe);
+  NewAction(LActions, 'actPopup', 'From the popup', AProbe);
+  NewAction(LActions, 'actOrphan', 'Bound to nothing', AProbe);
+  LDisabled := NewAction(LActions, 'actDisabled', 'Disabled', AProbe);
+  LDisabled.Enabled := False;
+  LDisabled.DisableIfNoHandler := False;
+
+  LMenu := TMainMenu.Create(AForm);
+  AForm.Menu := LMenu;
+  LFile := NewItem(LMenu.Items, 'File');
+  NewItem(LFile, '', LActions.Actions[0]);              // File > Export to Excel
+  NewItem(LFile, '-');
+  NewItem(LFile, '', LActions.Actions[1]);              // Save: a save
+  LHiddenItem := NewItem(LFile, '', LActions.Actions[2]);
+  LHiddenItem.Visible := False;
+  NewItem(LFile, '', LDisabled);
+  LTools := NewItem(LMenu.Items, 'Tools');
+  LTools.Enabled := False;                              // its items cannot be reached
+  NewItem(LTools, '', LActions.Actions[3]);
+
+  LPopup := TPopupMenu.Create(AForm);
+  NewItem(LPopup.Items, '', LActions.Actions[7]);
+
+  LPages := TPageControl.Create(AForm);
+  LPages.Parent := AForm;
+  LPages.SetBounds(0, 0, 300, 200);
+  LFront := TTabSheet.Create(AForm);
+  LFront.PageControl := LPages;
+  LBack := TTabSheet.Create(AForm);
+  LBack.PageControl := LPages;
+  LPages.ActivePage := LFront;
+  LButton := TButton.Create(AForm);
+  LButton.Name := 'btnBack';
+  LButton.Parent := LBack;
+  LButton.Action := LActions.Actions[4];                // on a tab not in front
+  LButton := TButton.Create(AForm);
+  LButton.Name := 'btnExport';
+  LButton.Parent := LFront;
+  LButton.Action := LActions.Actions[0];                // the same action as the menu item
+  LButton.PopupMenu := LPopup;
+
+  LSpeed := TSpeedButton.Create(AForm);
+  LSpeed.Name := 'spdPrint';
+  LSpeed.Parent := AForm;
+  LSpeed.SetBounds(320, 10, 60, 25);
+  LSpeed.Action := LActions.Actions[5];
+
+  // Owned by nobody, parented only: found by its parent.
+  LThird := TFakeActionControl.Create(nil);
+  LThird.Parent := AForm;
+  LThird.SetBounds(320, 50, 80, 25);
+  LThird.Action := LActions.Actions[6];
+end;
+
+procedure TVclSkillTests.Menus_ListWhatIsBoundToAnAction_AndCanBeReached;
+var
+  LProbe: TMenuProbe;
+  LText: string;
+begin
+  LProbe := TMenuProbe.Create;
+  try
+    FForm := TForm.CreateNew(nil);
+    BuildMenuForm(FForm, LProbe);
+    FForm.Show;
+    LText := HelpChatVclListActionCommands(FForm);
+    Assert.Contains(LText, '- actExport | File > Export to Excel | Ctrl+E', 'a menu item, with its path');
+    Assert.AreEqual(Length('- actExport |'),
+      Length(LText) - Length(LText.Replace('- actExport |', '')),
+      'one entry per action: the menu item and the button are one');
+    Assert.Contains(LText, '- actSpeed | Print | -', 'a graphic control');
+    Assert.Contains(LText, '- actThird | Send by mail | -', 'a control of any class, owned by nobody');
+    Assert.DoesNotContain(LText, 'actStore', 'a save');
+    Assert.DoesNotContain(LText, 'actHidden', 'a hidden item');
+    Assert.DoesNotContain(LText, 'actDisabled', 'a disabled action');
+    Assert.DoesNotContain(LText, 'actTool', 'under a disabled menu');
+    Assert.DoesNotContain(LText, 'actOnBackTab', 'on a tab that is not in front: it cannot take the focus');
+    Assert.DoesNotContain(LText, 'actPopup', 'a popup menu is not on the screen');
+    Assert.DoesNotContain(LText, 'actOrphan', 'bound to nothing');
+    // The commands skill is untouched: the speed button is a button of its own.
+    Assert.DoesNotContain(HelpChatVclListCommands(FForm), 'Send by mail',
+      'a control no adapter accepts stays out of list_commands');
+  finally
+    FreeAndNil(FForm);
+    LProbe.Free;
+  end;
+end;
+
+procedure TVclSkillTests.Menus_RunTheItem_AsTheUserWould;
+var
+  LProbe: TMenuProbe;
+begin
+  LProbe := TMenuProbe.Create;
+  try
+    FForm := TForm.CreateNew(nil);
+    BuildMenuForm(FForm, LProbe);
+    FForm.Show;
+    HelpChatVclRunActionCommand(FForm, 'export to excel', False);
+    Assert.AreEqual('actExport', LProbe.Runs.CommaText);
+    Assert.IsTrue(LProbe.Senders[0] is TMenuItem, 'clicked as a menu item, not executed bare');
+    HelpChatVclRunActionCommand(FForm, 'actThird', False);
+    Assert.AreEqual('actExport,actThird', LProbe.Runs.CommaText);
+    Assert.WillRaise(
+      procedure
+      begin
+        HelpChatVclRunActionCommand(FForm, 'actStore', False);
+      end, Exception, 'a save is not run');
+    Assert.WillRaise(
+      procedure
+      begin
+        HelpChatVclRunActionCommand(FForm, 'actOnBackTab', False);
+      end, Exception, 'what the user cannot reach is not run');
+  finally
+    FreeAndNil(FForm);
+    LProbe.Free;
   end;
 end;
 

@@ -107,7 +107,9 @@ type
     /// <summary>The right of the Appearance page: the chat as it would look,
     /// the switch between the light and the dark theme, and the style sheet
     /// of the component.</summary>
-    PreviewLayout: TLayout;
+    /// <summary>The preview with what goes with it, framed: a rectangle
+    /// with no fill, its contents inside the padding.</summary>
+    PreviewLayout: TRectangle;
     PreviewTopLayout: TLayout;
     PreviewLabel: TLabel;
     ThemeLabel: TLabel;
@@ -148,8 +150,11 @@ type
     ProfileCombo: TComboEdit;
     ProfileHintLabel: TLabel;
     EditLayout: TLayout;
+    EditHeaderLayout: TLayout;
     SettingLabel: TLabel;
     HintLabel: TLabel;
+    EditButtonsLayout: TLayout;
+    EditValueLayout: TLayout;
     ValueMemo: TMemo;
     SecretEdit: TEdit;
     ShowSecretCheck: TCheckBox;
@@ -883,7 +888,7 @@ begin
         end;
         // A caption with the actions does not fit the narrow list of the
         // form file: as wide as the room left of the buttons.
-        ValueChecks.Width := ToProfileButton.Position.X - 2 * ValueChecks.Position.X;
+        ValueChecks.Width := EditValueLayout.Width - 2 * ValueChecks.Position.X;
         ValueChecks.Visible := True;
       end;
   else
@@ -1543,7 +1548,7 @@ end;
 
 procedure TFmxHelpChatConfigEditor.RefreshPreview;
 var
-  LFrom, LError, LIcon, LStyleSheet, LHtml: string;
+  LFrom, LError, LIcon, LStyleSheet, LTemplate, LHtml: string;
   LCommands: THelpChatCommands;
 begin
   if not FShown or (TabControl.ActiveTab <> AppearanceTab) then
@@ -1569,15 +1574,17 @@ begin
     Exit;
   LIcon := '';
   LStyleSheet := '';
+  LTemplate := '';
   LCommands := HELPCHAT_DEF_COMMANDS;
   if Assigned(FChat) then
   begin
     LIcon := FChat.AssistantIconDataUri;
     LStyleSheet := FChat.PanelStyleSheet;
+    LTemplate := FChat.PanelTemplateFile;
     LCommands := FChat.EnabledCommands;
   end;
   LHtml := FController.AppearancePreview(ThemeSwitch.IsChecked, LIcon, LStyleSheet,
-    LCommands, LError);
+    LCommands, LError, LTemplate);
   StyleSheetErrorLabel.Text := LError;
   FPreviewBrowser.LoadFromStrings(LHtml, '');
 end;

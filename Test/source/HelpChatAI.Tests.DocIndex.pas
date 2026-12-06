@@ -30,6 +30,9 @@ type
     [Test] procedure Load_Fixture;
     [Test] procedure Search_BestPageFirst_WithAbsoluteUrl;
     [Test] procedure Search_TitleWeighsMore;
+    [Test] procedure Search_ExposesRank;
+    [Test] procedure Search_NoOptionalRanking_IsInNonIncreasingRank;
+    [Test] procedure Search_TitleHitHasHigherRank;
     [Test] procedure Search_HintBiasesResult;
     [Test] procedure Search_NoMatch_IsEmpty;
     [Test] procedure Search_RespectsMaxPages;
@@ -38,6 +41,9 @@ type
     [Test] procedure LoadFromJSON_Malformed_Raises;
     [Test] procedure LoadFromJSON_AcceptsPagesWrapper;
     [Test] procedure BaseUrl_IsNormalized;
+    [Test] procedure Search_DistinctTitles_LeafAfterGuillemet;
+    [Test] procedure Search_DistinctTitles_LeafAfterGreaterThan;
+    [Test] procedure Search_PinHintPage_LeafAfterGuillemet;
   end;
 
 implementation
@@ -269,6 +275,46 @@ begin
   Assert.AreEqual(5, LPages[1].Score);
 end;
 
+procedure TDocIndexTests.Search_ExposesRank;
+var
+  LPages: TArray<THelpChatDocPage>;
+  LPage: THelpChatDocPage;
+begin
+  FIndex.LoadFromFile(TestDataFile('help-index.json'));
+  LPages := FRetriever.Search('How do I export the grid to Excel?', '', 3);
+  Assert.IsTrue(Length(LPages) >= 1);
+  for LPage in LPages do
+    Assert.IsTrue(LPage.Rank > 0, 'Rank of ' + LPage.Title);
+end;
+
+procedure TDocIndexTests.Search_NoOptionalRanking_IsInNonIncreasingRank;
+var
+  LPages: TArray<THelpChatDocPage>;
+  I: Integer;
+begin
+  FIndex.Ranking := [];
+  FIndex.AddPage('Alpha', 'a.html', '', 'beta beta beta beta beta');
+  FIndex.AddPage('Beta', 'b.html', '', 'nothing here');
+  FIndex.AddPage('Gamma', 'c.html', '', 'beta once');
+  LPages := FRetriever.Search('beta', '', 3);
+  Assert.AreEqual(3, Integer(Length(LPages)));
+  for I := 1 to High(LPages) do
+    Assert.IsTrue(LPages[I - 1].Rank >= LPages[I].Rank, 'descending at ' + IntToStr(I));
+end;
+
+procedure TDocIndexTests.Search_TitleHitHasHigherRank;
+var
+  LPages: TArray<THelpChatDocPage>;
+begin
+  FIndex.Ranking := [];
+  FIndex.AddPage('Alpha', 'a.html', '', 'beta');
+  FIndex.AddPage('Beta', 'b.html', '', 'nothing here');
+  LPages := FRetriever.Search('beta', '', 2);
+  Assert.AreEqual(2, Integer(Length(LPages)));
+  Assert.AreEqual('Beta', LPages[0].Title);
+  Assert.IsTrue(LPages[0].Rank > LPages[1].Rank, 'title hit outranks body hit');
+end;
+
 procedure TDocIndexTests.Search_HintBiasesResult;
 var
   LPages: TArray<THelpChatDocPage>;
@@ -339,6 +385,49 @@ begin
   Assert.AreEqual('', FRetriever.GetBaseUrl);
   FIndex.AddPage('T', 'p.html', '', 'body');
   Assert.AreEqual('p.html', FRetriever.Search('body', '', 1)[0].Url, 'no base: relative url as is');
+end;
+
+procedure TDocIndexTests.Search_DistinctTitles_LeafAfterGuillemet;
+var
+  LPages: TArray<THelpChatDocPage>;
+begin
+  // "A › Export data" and "B › Export data" share the leaf "export data":
+  // the second result must be the page of another leaf.
+  FIndex.Ranking := [hsrDistinctTitles];
+  FIndex.AddPage('A '#$203A' Export data', 'a.html', '', 'Export the data.');
+  FIndex.AddPage('B '#$203A' Export data', 'b.html', '', 'Export the data.');
+  FIndex.AddPage('Export options', 'o.html', '', 'Export options for the grid.');
+  LPages := FRetriever.Search('export data', '', 2);
+  Assert.AreEqual(2, Integer(Length(LPages)));
+  Assert.AreEqual('Export options', LPages[1].Title, 'the other Export data page waits: same leaf');
+end;
+
+procedure TDocIndexTests.Search_DistinctTitles_LeafAfterGreaterThan;
+var
+  LPages: TArray<THelpChatDocPage>;
+begin
+  FIndex.Ranking := [hsrDistinctTitles];
+  FIndex.AddPage('A > Export data', 'a.html', '', 'Export the data.');
+  FIndex.AddPage('B > Export data', 'b.html', '', 'Export the data.');
+  FIndex.AddPage('Export options', 'o.html', '', 'Export options for the grid.');
+  LPages := FRetriever.Search('export data', '', 2);
+  Assert.AreEqual(2, Integer(Length(LPages)));
+  Assert.AreEqual('Export options', LPages[1].Title, '">" still ends the leaf as before');
+end;
+
+procedure TDocIndexTests.Search_PinHintPage_LeafAfterGuillemet;
+var
+  LPages: TArray<THelpChatDocPage>;
+begin
+  // The hint "Menu › Orders" has the leaf "orders": the page "Sales › Orders"
+  // is pinned first although "Print orders" ranks higher for the question.
+  FIndex.Ranking := [hsrPinHintPage];
+  FIndex.AddPage('Print orders', 'print.html', '', 'Print orders print orders print the list of orders.');
+  FIndex.AddPage('Sales '#$203A' Orders', 'sales.html', '', 'Sales list.');
+  LPages := FRetriever.Search('print orders', 'Menu '#$203A' Orders', 2);
+  Assert.AreEqual(2, Integer(Length(LPages)));
+  Assert.AreEqual('Sales '#$203A' Orders', LPages[0].Title, 'the page of the hint is first');
+  Assert.AreEqual('Print orders', LPages[1].Title);
 end;
 
 end.

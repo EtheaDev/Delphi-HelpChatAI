@@ -25,16 +25,30 @@
   'use strict';
   var HC = window.HC || {};
   var TOKEN_HEADER = 'X-HelpChat-Token';
+  // The layout may be the application's (PanelTemplateFile): only the four
+  // elements below are required, and the server refuses a template without
+  // them. Any other element it leaves out is replaced by a hidden one that
+  // is not in the page, so the code that would drive it runs on nothing and
+  // the feature is simply not there.
+  function part(id, tag) {
+    var el = id ? document.getElementById(id) : null;
+    if (el) return el;
+    el = document.createElement(tag || 'div');
+    el.hidden = true;
+    return el;
+  }
   var body = document.getElementById('hc-body');
   var form = document.getElementById('hc-form');
   var input = document.getElementById('hc-input');
   var sendBtn = document.getElementById('hc-send');
-  var stopBtn = document.getElementById('hc-stop');
-  var footer = document.querySelector('.hc-chat-footer');
-  var docView = document.getElementById('hc-doc');
-  var docBody = document.getElementById('hc-doc-body');
-  var docTitle = document.getElementById('hc-doc-title');
-  var micBtn = document.getElementById('hc-mic');
+  var stopBtn = part('hc-stop', 'button');
+  var footer = document.querySelector('.hc-chat-footer') || part('', 'footer');
+  // No documentation view in the layout: page links are not intercepted.
+  if (!document.getElementById('hc-doc')) HC.docs = false;
+  var docView = part('hc-doc', 'section');
+  var docBody = part('hc-doc-body');
+  var docTitle = part('hc-doc-title', 'span');
+  var micBtn = part('hc-mic', 'button');
   var docPage = '';          // page shown in the documentation view
   var docHistory = [];       // pages to go back to, inside the view
   var MAX_QUESTIONS = 100;
@@ -43,9 +57,9 @@
   var questionDraft = '';    // what was typed before browsing the questions
   var polling = {};          // message id -> attempts
   var pollingCount = 0;
-  var attachBar = document.getElementById('hc-attachments');
-  var fileInput = document.getElementById('hc-file');
-  var clipBtn = document.getElementById('hc-clip');
+  var attachBar = part('hc-attachments');
+  var fileInput = part('hc-file', 'input');
+  var clipBtn = part('hc-clip', 'button');
   var attachments = [];      // {id, name, sizeText, ext} as the server took them
   var attachSeq = 0;         // local id of a chip while it is still uploading
 
@@ -57,10 +71,10 @@
   // The page asks, the engine builds the document and the host prints it and
   // puts it where the user says: a browser cannot write a file by itself, and
   // the panel has no business knowing how it is done.
-  var pdfBtn = document.getElementById('hc-pdf');
-  var docPdfBtn = document.getElementById('hc-doc-pdf');
-  var copyBtn = document.getElementById('hc-copy');
-  var docCopyBtn = document.getElementById('hc-doc-copy');
+  var pdfBtn = part('hc-pdf', 'button');
+  var docPdfBtn = part('hc-doc-pdf', 'button');
+  var copyBtn = part('hc-copy', 'button');
+  var docCopyBtn = part('hc-doc-copy', 'button');
   var PDF_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
     '<path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>';
   var COPY_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
@@ -403,6 +417,8 @@
       attachments = [];
       renderAttachments();
     }
+    // A question, a new chat, another chat: the title may have changed.
+    refreshChats();
     scrollBottom();
     watchPending();
     decorateAnswers();
@@ -451,6 +467,8 @@
   // mode: 'new' (from the chat or the host: a fresh history), 'link' (from a
   // page: the current one is remembered), 'back' (from the history).
   function openDoc(page, hash, mode) {
+    // A layout with no documentation view: nothing to open the page in.
+    if (!HC.docs) return;
     var headers = {}; headers[TOKEN_HEADER] = HC.token;
     fetch(api('/api/doc?page=' + encodeURIComponent(page)), { headers: headers, cache: 'no-store' })
       .then(function (r) { return r.ok ? r.text() : null; })
@@ -476,7 +494,7 @@
   function docBack() {
     if (docHistory.length) openDoc(docHistory.pop(), '', 'back'); else showDoc(false);
   }
-  document.getElementById('hc-doc-back').addEventListener('click', docBack);
+  part('hc-doc-back', 'button').addEventListener('click', docBack);
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
@@ -738,7 +756,9 @@
   // window, scrolling beyond it, and takes the keyboard: Up/Down/Home/End move
   // among its items, Enter picks one (a button clicks itself), Escape and Tab
   // close it. The caret goes back to the question box when it closes.
-  function listItems(list) { return Array.prototype.slice.call(list.querySelectorAll('button')); }
+  // The items are the options: a row of the chat history carries two more
+  // buttons (pin, bin), which the arrow keys skip.
+  function listItems(list) { return Array.prototype.slice.call(list.querySelectorAll('button[role="option"]')); }
   function openList(list) {
     list.hidden = false;
     list.style.maxHeight = '';
@@ -778,8 +798,8 @@
   // for the history, and a reload does not lose it. An assistant with no
   // icon of its own (a test provider, docsearch) gets a plain glyph in the
   // list and, when it is alone, no badge at all.
-  var agentBtn = document.getElementById('hc-agent');
-  var agentList = document.getElementById('hc-agents');
+  var agentBtn = part('hc-agent', 'button');
+  var agentList = part('hc-agents');
   var agents = { items: [], canSelect: false };
   var AGENT_GLYPH = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
     '<path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8z"/>' +
@@ -839,6 +859,7 @@
     agentBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       closeLangs();
+      if (chatsList) chatsList.hidden = true;
       if (agentList && agentBtn.hasAttribute('data-select')) toggleList(agentList);
     });
     if (agentList) {
@@ -865,8 +886,8 @@
   // the conversation lives on the server and comes back with the history.
   // One language, or a server that does not let a client choose, and the
   // flag is not shown at all.
-  var langBtn = document.getElementById('hc-lang');
-  var langList = document.getElementById('hc-langs');
+  var langBtn = part('hc-lang', 'button');
+  var langList = part('hc-langs');
   var langs = { items: [], canSelect: false };
   function closeLangs() { if (langList) langList.hidden = true; }
   function renderLangs() {
@@ -922,6 +943,7 @@
     langBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       closeAgents();
+      if (chatsList) chatsList.hidden = true;
       if (langList && langBtn.hasAttribute('data-select')) toggleList(langList);
     });
     if (langList) {
@@ -938,6 +960,237 @@
     loadLangs();
   }
   window.hcRefreshLanguages = loadLangs;
+
+  // The chat history: the conversations kept, the most recent first, as the
+  // server lists them. A row opens its chat; the pin keeps a chat whatever
+  // the limit (and it is not counted), the bin deletes it. The open chat is
+  // the selected row, and its title is the line of ShowChatTitle.
+  var chatsBtn = part('hc-chats-btn', 'button');
+  var chatsList = part('hc-chats');
+  var chatName = part('hc-chat-name');
+  var chats = { items: [], title: '' };
+  var chatNameEditing = false;
+  var hostTitle = null;   // the title the host was told last (null: none yet)
+  var PIN_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"/></svg>';
+  var PIN_OFF_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12M8.8,14L10,12.8V4H14V12.8L15.2,14H8.8Z"/></svg>';
+  var BIN_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path d="M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19M8,9H16V19H8V9M15.5,4L14.5,3H9.5L8.5,4H5V6H19V4H15.5Z"/></svg>';
+  function closeChats() { if (chatsList) chatsList.hidden = true; }
+  function chatDate(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    try {
+      return d.toLocaleString(HC.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (ex) { return d.toLocaleString(); }
+  }
+  // A line the host shows (the title of the chat, the screen context) goes
+  // into the upper band, under the buttons, or into the footer, above the
+  // question box. On top the title comes first, at the bottom last: next to
+  // the buttons, and next to the box, the context sits between.
+  function placeLine(line, where) {
+    var top = where === 'top';
+    var band = document.querySelector(top ? '.hc-chat-top' : '.hc-chat-footer');
+    var frm = document.getElementById('hc-form');
+    if (!band || (!top && !frm)) return;
+    if (line.parentNode !== band) {
+      if (top) band.appendChild(line); else band.insertBefore(line, frm);
+    }
+    var name = document.getElementById('hc-chat-name'), ctx = document.getElementById('hc-context');
+    if (name && ctx && name.parentNode === band && ctx.parentNode === band) {
+      if (top) band.insertBefore(name, ctx); else band.insertBefore(name, frm);
+    }
+    line.classList.toggle('hc-chat-context-top', top);
+  }
+  function renderChats() {
+    // The host puts the title in the caption of its own window.
+    if (hostTitle !== (chats.title || '')) {
+      hostTitle = chats.title || '';
+      uiCommand('chat?title=' + encodeURIComponent(hostTitle));
+    }
+    if (chatName && !chatNameEditing) {
+      var where = HC.chatTitle || 'hide';
+      if (where !== 'hide' && chats.title) {
+        placeLine(chatName, where);
+        chatName.textContent = chats.title;
+        chatName.title = chats.title + (HC.chats && HC.labels.chatRename ? ' - ' + HC.labels.chatRename : '');
+        chatName.classList.toggle('hc-chat-name-editable', !!HC.chats);
+        chatName.hidden = false;
+      } else chatName.hidden = true;
+    }
+    if (!chatsList) return;
+    var html = '', i, c;
+    for (i = 0; i < chats.items.length; i++) {
+      c = chats.items[i];
+      html += '<div class="hc-chat-chat-row">' +
+        '<button type="button" class="hc-chat-agent-item" role="option" data-chat="' + escapeHtml(c.id) +
+        '" aria-selected="' + (c.current ? 'true' : 'false') + '" title="' + escapeHtml(c.title) + '">' +
+        '<span class="hc-chat-agent-text"><span class="hc-chat-agent-name">' + escapeHtml(c.title) +
+        '</span><span class="hc-chat-agent-model">' + escapeHtml(chatDate(c.updated)) + '</span></span></button>' +
+        '<button type="button" class="hc-chat-chat-act" data-chat-pin="' + escapeHtml(c.id) +
+        '" aria-pressed="' + (c.pinned ? 'true' : 'false') + '" title="' +
+        escapeHtml(c.pinned ? HC.labels.chatUnpin : HC.labels.chatPin) + '" aria-label="' +
+        escapeHtml(c.pinned ? HC.labels.chatUnpin : HC.labels.chatPin) + '">' +
+        (c.pinned ? PIN_GLYPH : PIN_OFF_GLYPH) + '</button>' +
+        '<button type="button" class="hc-chat-chat-act" data-chat-del="' + escapeHtml(c.id) +
+        '" title="' + escapeHtml(HC.labels.chatDelete) + '" aria-label="' + escapeHtml(HC.labels.chatDelete) + '">' +
+        BIN_GLYPH + '</button></div>';
+    }
+    if (!html) html = '<div class="hc-chat-chats-empty">' + escapeHtml(HC.labels.chatsEmpty || '') + '</div>';
+    chatsList.innerHTML = html;
+  }
+  function chatsHeaders(post) {
+    var headers = {}; headers[TOKEN_HEADER] = HC.token;
+    if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    return headers;
+  }
+  function takeChats(data) {
+    if (!data || !data.items) return;
+    chats = data;
+    renderChats();
+  }
+  function refreshChats() {
+    if (!HC.chats) return;
+    fetch(api('/api/chats'), { headers: chatsHeaders(false), cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(takeChats)
+      .catch(function () {});
+  }
+  function openChat(id) {
+    closeChats();
+    fetch(api('/api/chats/open'), { method: 'POST', headers: chatsHeaders(true),
+      body: 'id=' + encodeURIComponent(id) })
+      .then(function (r) {
+        if (r.status === 403) { sessionLost(); return null; }
+        return r.ok ? r.text() : null;
+      })
+      .then(function (html) {
+        if (html === null || html === undefined) { showSystem(HC.labels.sendError); return; }
+        // The conversation of the other chat, as the history request would
+        // bring it: through htmx, so the bubbles are processed the same way.
+        cancelAll();
+        attachments = []; renderAttachments();
+        body.innerHTML = html;
+        htmx.process(body);
+        scrollBottom(); watchPending(); decorateAnswers(); seedQuestions();
+        refreshChats();
+        focusInput();
+      })
+      .catch(function () { showSystem(HC.labels.sendError); });
+  }
+  // A click on the title line renames the open chat, as /rename does: Enter
+  // or leaving the box keeps the new name, Escape keeps the old one.
+  function renameChat(name) {
+    fetch(api('/api/chats/rename'), { method: 'POST', headers: chatsHeaders(true),
+      body: 'name=' + encodeURIComponent(name) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data) takeChats(data); else { renderChats(); showSystem(HC.labels.sendError); }
+      })
+      .catch(function () { renderChats(); showSystem(HC.labels.sendError); });
+  }
+  function editChatName() {
+    if (!HC.chats || !chatName || chatNameEditing || !chats.title) return;
+    chatNameEditing = true;
+    var old = chats.title, done = false;
+    var box = document.createElement('input');
+    box.type = 'text'; box.className = 'hc-chat-name-edit'; box.value = old; box.maxLength = 120;
+    box.setAttribute('aria-label', HC.labels.chatRename || '');
+    chatName.textContent = '';
+    chatName.appendChild(box);
+    box.focus(); box.select();
+    function finish(save) {
+      if (done) return;
+      done = true; chatNameEditing = false;
+      var name = box.value.replace(/\s+/g, ' ').trim();
+      if (save && name && name !== old) { chatName.textContent = name; renameChat(name); }
+      else renderChats();
+      focusInput();
+    }
+    box.addEventListener('keydown', function (e) {
+      // Not the document's: Escape there closes the panel.
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    box.addEventListener('blur', function () { finish(true); });
+  }
+  if (chatName) chatName.addEventListener('click', function (e) {
+    if (e.target === chatName) editChatName();
+  });
+  function pinChat(id, pinned) {
+    fetch(api('/api/chats/pin'), { method: 'POST', headers: chatsHeaders(true),
+      body: 'id=' + encodeURIComponent(id) + '&pinned=' + (pinned ? '1' : '0') })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        takeChats(data);
+        var b = chatsList && chatsList.querySelector('[data-chat-pin="' + CSS.escape(id) + '"]');
+        if (b) b.focus();
+      })
+      .catch(function () { showSystem(HC.labels.sendError); });
+  }
+  function deleteChat(id) {
+    fetch(api('/api/chats/delete'), { method: 'POST', headers: chatsHeaders(true),
+      body: 'id=' + encodeURIComponent(id) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) { showSystem(HC.labels.sendError); return; }
+        takeChats(data);
+        // The open chat is gone: the conversation starts again.
+        if (data.cleared) { attachments = []; renderAttachments(); window.hcRefresh(); }
+        if (chatsList && !chatsList.hidden) {
+          var first = listItems(chatsList)[0];
+          if (first) first.focus(); else focusInput();
+        }
+      })
+      .catch(function () { showSystem(HC.labels.sendError); });
+  }
+  if (chatsBtn && HC.chats) {
+    chatsBtn.hidden = false;
+    chatsBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      closeAgents(); closeLangs();
+      if (chatsList.hidden) {
+        // Asked again when it opens: another window of the same assistant
+        // may have added a chat meanwhile.
+        fetch(api('/api/chats'), { headers: chatsHeaders(false), cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) { takeChats(data); openList(chatsList); })
+          .catch(function () { openList(chatsList); });
+      } else toggleList(chatsList);
+    });
+    listKeys(chatsList);
+    chatsList.addEventListener('keydown', function (e) {
+      // Delete on a row deletes that chat, as its bin does.
+      if (e.key !== 'Delete') return;
+      var item = document.activeElement && document.activeElement.closest ?
+        document.activeElement.closest('[data-chat]') : null;
+      if (item) { e.preventDefault(); deleteChat(item.getAttribute('data-chat')); }
+    });
+    chatsList.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      var pin = t.closest('[data-chat-pin]'), del = t.closest('[data-chat-del]'), row = t.closest('[data-chat]');
+      if (pin) pinChat(pin.getAttribute('data-chat-pin'), pin.getAttribute('aria-pressed') !== 'true');
+      else if (del) deleteChat(del.getAttribute('data-chat-del'));
+      else if (row) {
+        if (row.getAttribute('aria-selected') === 'true') { closeChats(); focusInput(); }
+        else openChat(row.getAttribute('data-chat'));
+      }
+    });
+    document.addEventListener('click', function (e) {
+      if (!chatsList.hidden && !chatsList.contains(e.target)) closeChats();
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeChats(); });
+  }
+  window.hcRefreshChats = refreshChats;
+  // The host renames the open chat (ChatTitle written by code).
+  window.hcRenameChat = function (name) {
+    name = String(name || '').trim();
+    if (HC.chats && name) renameChat(name);
+  };
   window.hcRefreshAttachments = function () { loadAttachments(); };
 
   // ---- slash commands ------------------------------------------------------
@@ -1106,6 +1359,7 @@
       .then(function (data) {
         if (data && data.html !== undefined) showSystemHtml(data.html);
         else showSystem(HC.labels.sendError);
+        if (name === 'rename') refreshChats();   // the line of the title
       })
       .catch(function () { showSystem(HC.labels.sendError); });
   }
@@ -1204,24 +1458,11 @@
   window.hcShowContext = function (text, hint, where) {
     var line = document.getElementById('hc-context');
     if (!line) return;
-    placeContextLine(line, where);
+    placeLine(line, where);
     line.textContent = text ? String(text) : '';
     line.title = hint ? String(hint) : '';
     line.hidden = !text;
   };
-  function placeContextLine(line, where) {
-    var top = where === 'top';
-    if (top) {
-      var header = document.querySelector('.hc-chat-header');
-      if (header && line.previousElementSibling !== header)
-        header.parentNode.insertBefore(line, header.nextSibling);
-    } else {
-      var footer = document.querySelector('.hc-chat-footer');
-      var form = document.getElementById('hc-form');
-      if (footer && form && line.parentNode !== footer) footer.insertBefore(line, form);
-    }
-    line.classList.toggle('hc-chat-context-top', top);
-  }
   window.hcOpenDoc = function (page) { if (page) openDoc(String(page), '', 'new'); };
   // {"--hc-bg":"#...", ..., "color-scheme":"dark"}: the host pushes its colours
   // when its style changes; an empty object restores the stylesheet defaults.

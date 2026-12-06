@@ -50,7 +50,7 @@ uses
 //   no model at all: the ranking of the real lexical search for every question,
 //   as JSON (default: Test\LLMBench\results\retrieval-lexical.json). The input of
 //   Test\LLMBench\embeddings\embed_bench.py
-//   --ranking=none|phrase,exactMatch,distinctTitles,normalizeHint,pinHintPage
+//   --ranking=none|phrase,exactMatch,distinctTitles,normalizeHint,pinHintPage,capKeywords
 //   the Ranking of the index (default: the library's; none = the ranking of 2.2)
 
 var

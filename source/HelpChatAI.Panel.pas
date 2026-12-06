@@ -85,8 +85,32 @@ const
   /// with its bubble. Only a reply of the caller's own conversation.</summary>
   HELPCHAT_API_CANCEL = '/api/cancel/';
   /// <summary>POST: stops the pending replies, empties the conversation and
-  /// its attachments, answers with the greeting bubble.</summary>
+  /// its attachments, answers with the greeting bubble. With a chat history
+  /// it starts a new chat, and the one that was stays in the history.</summary>
   HELPCHAT_API_CLEAR = '/api/clear';
+  /// <summary>GET: the chat history of the conversation, as JSON:
+  /// <c>title</c> of the open chat ('' for a new one), <c>current</c> its id,
+  /// <c>items</c> with <c>id</c>, <c>title</c>, <c>updated</c> (ISO 8601),
+  /// <c>pinned</c> and <c>current</c>, the most recent first. 405 when the
+  /// conversation has no history (<c>MaxStoredChats</c> 0, nothing persisted,
+  /// an anonymous session of a remote server) - never 403, which a page
+  /// reads as a session that is gone.</summary>
+  HELPCHAT_API_CHATS = '/api/chats';
+  /// <summary>POST <c>id=</c>: brings that chat back, the open one kept in
+  /// the history; answers with the HTML of the whole conversation, as
+  /// <see cref="HELPCHAT_API_HISTORY" />. 404 for a chat that is not kept.</summary>
+  HELPCHAT_API_CHATS_OPEN = '/api/chats/open';
+  /// <summary>POST <c>id=</c>: deletes that chat and its file; answers with
+  /// the list as <see cref="HELPCHAT_API_CHATS" /> plus <c>cleared</c>, True
+  /// when it was the open one and the conversation is now empty.</summary>
+  HELPCHAT_API_CHATS_DELETE = '/api/chats/delete';
+  /// <summary>POST <c>id=</c>, <c>pinned=1|0</c>: pins or unpins that chat;
+  /// answers with the list.</summary>
+  HELPCHAT_API_CHATS_PIN = '/api/chats/pin';
+  /// <summary>POST <c>name=</c>: gives the open chat that name, which is also
+  /// the name of its file (what <c>/rename</c> does, from a click on the
+  /// title line); answers with the list. 404 when the name is refused.</summary>
+  HELPCHAT_API_CHATS_RENAME = '/api/chats/rename';
   /// <summary>POST /api/ui/{command}: the page asks the host something it cannot
   /// do itself ('close'). The transport hands it to the UI layer.</summary>
   HELPCHAT_API_UI = '/api/ui/';
@@ -111,6 +135,14 @@ const
   /// (<see cref="HELPCHAT_ACTIONS_HEADER" />): the remote transport takes
   /// the calls, runs them and answers. It never reaches the component.</summary>
   HELPCHAT_UI_ACTIONS = 'actions';
+  /// <summary>The UI command the page sends when the title of the open chat
+  /// changed (<c>POST /api/ui/chat?title=</c>): the handler receives
+  /// <c>'chat'#9 + title</c>, and the components put it in the caption of
+  /// their own window. An empty title is a new chat.</summary>
+  HELPCHAT_UI_CHAT = 'chat';
+  /// <summary>What separates a UI command from its argument in the string the
+  /// handler receives.</summary>
+  HELPCHAT_UI_ARG_SEPARATOR = #9;
   /// <summary>POST /api/context: the native client hands the transport the screen
   /// the user is on. Local transports keep it in memory; a remote one posts it.</summary>
   HELPCHAT_API_CONTEXT = '/api/context';
@@ -122,6 +154,13 @@ const
   /// image list is a VCL object, and only the client knows which one the
   /// application gave the bubble.</summary>
   HELPCHAT_API_ASSISTANT = '/api/assistant';
+  /// <summary>POST /api/template <c>template=</c>: the layout of the panel
+  /// (<c>PanelTemplateFile</c> of the component), what goes inside
+  /// <c>&lt;body&gt;</c>; empty = the built-in one. It travels like the
+  /// assistant name, because the file is on the client. 400 for a template
+  /// <see cref="THelpChatPanel.TemplateError" /> refuses. The next page load
+  /// is rendered with it.</summary>
+  HELPCHAT_API_TEMPLATE = '/api/template';
   /// <summary>GET: the models the user may switch between
   /// (<c>Settings.Models</c>), as JSON (<c>items</c> with name, provider,
   /// model, icon id, the icon as SVG and <c>active</c>; <c>active</c> the
@@ -258,6 +297,10 @@ const
   /// the page, its stylesheet, its script and htmx, each from the file of
   /// the same kind in <c>resources</c>.</summary>
   HELPCHAT_RES_HTML = 'HELPCHAT_PANEL_HTML';
+  /// <summary>The built-in layout, what goes inside <c>&lt;body&gt;</c>
+  /// (<c>panel-body.html</c>): what a <c>PanelTemplateFile</c> replaces, and
+  /// what the component editor exports.</summary>
+  HELPCHAT_RES_BODY = 'HELPCHAT_PANEL_BODY';
   HELPCHAT_RES_CSS = 'HELPCHAT_PANEL_CSS';
   HELPCHAT_RES_JS = 'HELPCHAT_PANEL_JS';
   HELPCHAT_RES_HTMX = 'HELPCHAT_HTMX_JS';
@@ -268,6 +311,23 @@ const
   /// (<c>print-header.html</c>, <c>print-footer.html</c>).</summary>
   HELPCHAT_RES_PRINTHEADER = 'HELPCHAT_PRINT_HEADER';
   HELPCHAT_RES_PRINTFOOTER = 'HELPCHAT_PRINT_FOOTER';
+
+  /// <summary>The version of the contract between a layout of the panel and
+  /// <c>panel.js</c>: the ids it finds by name. A template says which one it
+  /// follows in its first line, <c>&lt;!-- hc-template 1 --&gt;</c>; raised
+  /// when an element is added that a layout should offer, so that
+  /// <c>/check</c> can tell an application its template is older.</summary>
+  HELPCHAT_PANEL_TEMPLATE_VERSION = 1;
+  /// <summary>The elements a layout of the panel cannot do without: the
+  /// conversation, the form of the question, the question and its button.
+  /// A template without one of them is refused.</summary>
+  HELPCHAT_PANEL_REQUIRED_IDS: array[0..3] of string = ('hc-body', 'hc-form', 'hc-input', 'hc-send');
+  /// <summary>The elements a layout may leave out: each one it does not have
+  /// is a feature the panel does not offer.</summary>
+  HELPCHAT_PANEL_OPTIONAL_IDS: array[0..20] of string = ('hc-stop', 'hc-copy', 'hc-pdf',
+    'hc-chats-btn', 'hc-chats', 'hc-lang', 'hc-langs', 'hc-agent', 'hc-agents',
+    'hc-chat-name', 'hc-context', 'hc-attachments', 'hc-file', 'hc-clip', 'hc-mic',
+    'hc-doc', 'hc-doc-body', 'hc-doc-title', 'hc-doc-back', 'hc-doc-copy', 'hc-doc-pdf');
 
 type
   /// <summary>
@@ -331,10 +391,19 @@ type
     /// <summary>Show the buttons that save an answer, a documentation page or
     /// the conversation as PDF.</summary>
     PdfEnabled: Boolean;
+    /// <summary>True when the conversation has a chat history: the page shows
+    /// its button and asks <see cref="HELPCHAT_API_CHATS" />.</summary>
+    ChatsAvailable: Boolean;
+    /// <summary>Where the title of the chat is shown (<c>Settings.ShowChatTitle</c>).</summary>
+    ChatTitle: THelpChatContextPosition;
     /// <summary>Icon drawn left of the name, as a <c>data:image/...</c> URI -
     /// the only kind the page may load, since its CSP allows images from
     /// <c>'self'</c> and <c>data:</c> alone. Empty = no icon.</summary>
     AssistantIcon: string;
+    /// <summary>The layout of the panel, what goes inside <c>&lt;body&gt;</c>
+    /// (<c>PanelTemplateFile</c>); empty = the built-in one. Already checked
+    /// by whoever set it (<see cref="THelpChatPanel.TemplateError" />).</summary>
+    BodyTemplate: string;
     /// <summary>Everything empty or off, except what a page cannot work
     /// without: host commands on, the default polling parameters, the
     /// language of the process. Start from this, never from an uninitialized
@@ -383,6 +452,27 @@ type
     /// page may call. Raises <c>EResNotFound</c> when the resources are not
     /// linked.</summary>
     class function RenderPage(const AOptions: THelpChatPanelOptions): string; static;
+    /// <summary>The built-in layout of the panel, what goes inside
+    /// <c>&lt;body&gt;</c>, placeholders included: the starting point of a
+    /// <c>PanelTemplateFile</c>, which the component editor exports.</summary>
+    class function DefaultTemplate: string; static;
+    /// <summary>Why AHtml cannot be the layout of the panel, '' when it can:
+    /// one of <see cref="HELPCHAT_PANEL_REQUIRED_IDS" /> is missing, or it is
+    /// a whole page - a template is the content of <c>&lt;body&gt;</c>, the
+    /// rest (the Content-Security-Policy first) is the library's.</summary>
+    class function TemplateError(const AHtml: string): string; static;
+    /// <summary>What deserves a warning in a layout that works: no version
+    /// line, a version other than <see cref="HELPCHAT_PANEL_TEMPLATE_VERSION" />
+    /// and, when it is older, the optional elements it lacks - what a new
+    /// version of the library may offer and the template does not show.
+    /// Empty for '' (the built-in layout).</summary>
+    class function TemplateIssues(const AHtml: string): TArray<string>; static;
+    /// <summary>The layout of the file the application named in
+    /// <c>PanelTemplateFile</c>, '' when it named none; a relative path
+    /// resolves against the executable. A named file that is not there, or
+    /// one <see cref="TemplateError" /> refuses, raises
+    /// <c>EHelpChatConfigError</c>.</summary>
+    class function PanelTemplate(const ATemplateFile: string): string; static;
     /// <summary>The page as <c>RenderPage</c> writes it, with <c>ABodyHtml</c>
     /// already in the conversation instead of the request that loads it: a
     /// picture of the panel with nobody behind it, for the configuration
@@ -397,6 +487,22 @@ type
     /// for a preview that has no host to call it.</summary>
     class function WithContextLine(const AHtml: string;
       const APosition: THelpChatContextPosition; const AContext: THelpChatContext): string; static;
+    /// <summary>AHtml with its title line of the chat showing ATitle where
+    /// APosition says - what <c>panel.js</c> does with <c>ShowChatTitle</c>
+    /// at run time, for a preview that has no history to ask. Call it after
+    /// <see cref="WithContextLine" />: on top the title goes first, under
+    /// the header, at the bottom it stays last, above the question box.</summary>
+    class function WithChatTitleLine(const AHtml: string;
+      const APosition: THelpChatContextPosition; const ATitle: string): string; static;
+    /// <summary>AHtml, a page of <see cref="PreviewPage" />, with the buttons
+    /// of the header the page fills by asking its server at run time: the
+    /// flag of the language (ALanguageSvg), the icon of the model
+    /// (AModelSvg) and, when AChats, the history. A script at the end of the
+    /// body puts each SVG into its button and shows it; an empty SVG leaves
+    /// its button hidden. The lists do not open: there is nobody to ask for
+    /// them.</summary>
+    class function WithHeaderButtons(const AHtml, ALanguageSvg, ALanguageTip,
+      AModelSvg, AModelTip: string; const AChats: Boolean): string; static;
     /// <summary>The stylesheet a printable document is built with: the file
     /// the application named in <c>PdfStyleSheet</c>, or the built-in one when
     /// it did not. A named file that is not there raises, exactly like a named
@@ -432,6 +538,7 @@ uses
   System.IOUtils,
   System.JSON,
   System.NetEncoding,
+  System.RegularExpressions,
   System.Types;
 
 { THelpChatPanelOptions }
@@ -504,6 +611,13 @@ begin
     LRoot.AddPair('title', AssistantNameOf(AAssistantName, ALanguage));
     LRoot.AddPair('help', HelpChatMsg(hcmUiHelp, ALanguage));
     LRoot.AddPair('clear', HelpChatMsg(hcmUiClear, ALanguage));
+    LRoot.AddPair('newChat', HelpChatMsg(hcmUiNewChat, ALanguage));
+    LRoot.AddPair('chats', HelpChatMsg(hcmUiChats, ALanguage));
+    LRoot.AddPair('chatPin', HelpChatMsg(hcmUiChatPin, ALanguage));
+    LRoot.AddPair('chatUnpin', HelpChatMsg(hcmUiChatUnpin, ALanguage));
+    LRoot.AddPair('chatDelete', HelpChatMsg(hcmUiChatDelete, ALanguage));
+    LRoot.AddPair('chatsEmpty', HelpChatMsg(hcmUiChatsEmpty, ALanguage));
+    LRoot.AddPair('chatRename', HelpChatMsg(hcmUiChatRename, ALanguage));
     LRoot.AddPair('close', HelpChatMsg(hcmUiClose, ALanguage));
     LRoot.AddPair('placeholder', HelpChatMsg(hcmUiPlaceholder, ALanguage));
     LRoot.AddPair('send', HelpChatMsg(hcmUiSend, ALanguage));
@@ -568,6 +682,8 @@ begin
     LRoot.AddPair('attachMaxKB', TJSONNumber.Create(AOptions.AttachMaxKB));
     LRoot.AddPair('attachAccept', AOptions.AttachAccept);
     LRoot.AddPair('pdf', TJSONBool.Create(AOptions.PdfEnabled));
+    LRoot.AddPair('chats', TJSONBool.Create(AOptions.ChatsAvailable));
+    LRoot.AddPair('chatTitle', HelpChatContextPositionToConfig(AOptions.ChatTitle));
     // Already carrying the limit, so the page can refuse an oversized file
     // without transferring it: what is left for it to fill in is the name.
     if AOptions.AttachMaxKB > 0 then
@@ -590,23 +706,52 @@ class function THelpChatPanel.RenderPage(const AOptions: THelpChatPanelOptions):
     Result := TNetEncoding.HTML.Encode(HelpChatMsg(AId, AOptions.Language));
   end;
 
+  // The placeholders a layout may use, and nothing else: a template cannot
+  // pull the script, the configuration or the stylesheet into itself.
+  function FillBody(const AText: string): string;
+  begin
+    Result := AText;
+    // With a chat history the button starts a new chat: the conversation is
+    // not lost, and the tooltip says so.
+    if AOptions.ChatsAvailable then
+      Result := Result.Replace('{{L_CLEAR}}', Attr(hcmUiNewChat))
+    else
+      Result := Result.Replace('{{L_CLEAR}}', Attr(hcmUiClear));
+    Result := Result.Replace('{{L_CHATS}}', Attr(hcmUiChats));
+    Result := Result.Replace('{{L_PLACEHOLDER}}', Attr(hcmUiPlaceholder));
+    Result := Result.Replace('{{L_SEND}}', Attr(hcmUiSend));
+    Result := Result.Replace('{{L_STOP}}', Attr(hcmUiStop));
+    Result := Result.Replace('{{L_BACK}}', Attr(hcmUiBack));
+    Result := Result.Replace('{{L_ATTACH}}', Attr(hcmUiAttach));
+    Result := Result.Replace('{{API_BASE}}', TNetEncoding.HTML.Encode(AOptions.ApiBase));
+    // Last: the name is what a client sets, and nothing after it scans it.
+    // The same name in the document title and in the header of the panel.
+    Result := Result.Replace('{{ICON}}', AssistantIconTag(AOptions.AssistantIcon));
+    Result := Result.Replace('{{TITLE}}', TNetEncoding.HTML.Encode(
+      AssistantNameOf(AOptions.AssistantName, AOptions.Language)));
+  end;
+
+var
+  LShell, LBody: string;
+  P: Integer;
 begin
+  // The layout is filled on its own and put into the page last: what it
+  // holds is never scanned by the replacements of the page, and what the
+  // page holds (a name, a theme a client posted) never by its.
+  if AOptions.BodyTemplate <> '' then
+    LBody := FillBody(AOptions.BodyTemplate)
+  else
+    LBody := FillBody(LoadResourceText(HELPCHAT_RES_BODY));
   // The placeholders are replaced one after the other on the growing page:
   // a value written in is scanned by the replacements that follow it. The
   // values a client can set (name, theme) are encoded for where they land,
   // not checked for the name of a later placeholder.
-  Result := LoadResourceText(HELPCHAT_RES_HTML);
+  LShell := LoadResourceText(HELPCHAT_RES_HTML);
+  P := LShell.IndexOf('{{BODY}}');
+  Result := LShell.Substring(0, P) + #0 + LShell.Substring(P + Length('{{BODY}}'));
   Result := Result.Replace('{{LANG}}', HelpChatLanguageCode(AOptions.Language));
-  // The same name in the document title and in the header of the panel.
   Result := Result.Replace('{{TITLE}}', TNetEncoding.HTML.Encode(
     AssistantNameOf(AOptions.AssistantName, AOptions.Language)));
-  Result := Result.Replace('{{ICON}}', AssistantIconTag(AOptions.AssistantIcon));
-  Result := Result.Replace('{{L_CLEAR}}', Attr(hcmUiClear));
-  Result := Result.Replace('{{L_PLACEHOLDER}}', Attr(hcmUiPlaceholder));
-  Result := Result.Replace('{{L_SEND}}', Attr(hcmUiSend));
-  Result := Result.Replace('{{L_STOP}}', Attr(hcmUiStop));
-  Result := Result.Replace('{{L_BACK}}', Attr(hcmUiBack));
-  Result := Result.Replace('{{L_ATTACH}}', Attr(hcmUiAttach));
   Result := Result.Replace('{{API_BASE}}', TNetEncoding.HTML.Encode(AOptions.ApiBase));
   // The page may only talk to its API and, when there is one, to the loopback
   // channel of its host: the policy names both, and nothing else.
@@ -624,6 +769,101 @@ begin
     Result := Result.Replace('{{THEME_CSS}}', CssForStyleTag(AOptions.Theme.ToCss));
   Result := Result.Replace('{{HTMX}}', LoadResourceText(HELPCHAT_RES_HTMX));
   Result := Result.Replace('{{JS}}', LoadResourceText(HELPCHAT_RES_JS));
+  // The place of the layout was marked with a character no value can carry
+  // into the page unencoded (#0 is no character of HTML, CSS or JSON text).
+  P := Result.IndexOf(#0);
+  Result := Result.Substring(0, P) + LBody + Result.Substring(P + 1);
+end;
+
+class function THelpChatPanel.DefaultTemplate: string;
+begin
+  Result := LoadResourceText(HELPCHAT_RES_BODY);
+end;
+
+/// <summary>AHtml without its comments: what a comment says (the built-in
+/// layout explains itself in one) or an element commented out is not part of
+/// the layout.</summary>
+function WithoutComments(const AHtml: string): string;
+begin
+  Result := TRegEx.Replace(AHtml, '<!--.*?-->', '', [roSingleLine]);
+end;
+
+function HasElementId(const AHtml, AId: string): Boolean;
+begin
+  Result := TRegEx.IsMatch(AHtml, '\bid\s*=\s*["'']' + AId + '["'']', [roIgnoreCase]);
+end;
+
+class function THelpChatPanel.TemplateError(const AHtml: string): string;
+var
+  LId, LText: string;
+begin
+  Result := '';
+  LText := WithoutComments(AHtml);
+  if TRegEx.IsMatch(LText, '<\s*(!doctype|html|head|body)\b', [roIgnoreCase]) then
+    Exit('it is a whole page: a template is what goes inside <body>, the page ' +
+      'around it is the library''s');
+  for LId in HELPCHAT_PANEL_REQUIRED_IDS do
+    if not HasElementId(LText, LId) then
+      Exit(Format('the element with id "%s" is missing, and the panel cannot work without it', [LId]));
+end;
+
+class function THelpChatPanel.TemplateIssues(const AHtml: string): TArray<string>;
+var
+  LMatch: TMatch;
+  LVersion: Integer;
+  LId, LMissing, LText: string;
+begin
+  Result := nil;
+  if Trim(AHtml) = '' then
+    Exit;
+  LMatch := TRegEx.Match(AHtml, '<!--\s*hc-template\s+(\d+)\s*-->', [roIgnoreCase]);
+  if LMatch.Success then
+    LVersion := StrToIntDef(LMatch.Groups[1].Value, 0)
+  else
+    LVersion := 0;
+  if LVersion = 0 then
+    Result := Result + [Format('it has no version line (<!-- hc-template %d -->): ' +
+      'nothing tells which version of the layout it follows', [HELPCHAT_PANEL_TEMPLATE_VERSION])]
+  else if LVersion > HELPCHAT_PANEL_TEMPLATE_VERSION then
+    Result := Result + [Format('it follows version %d of the layout, newer than ' +
+      'this library (%d)', [LVersion, HELPCHAT_PANEL_TEMPLATE_VERSION])]
+  else if LVersion < HELPCHAT_PANEL_TEMPLATE_VERSION then
+    Result := Result + [Format('it follows version %d of the layout, older than ' +
+      'this library (%d)', [LVersion, HELPCHAT_PANEL_TEMPLATE_VERSION])];
+  // Older (or unknown): what the library offers that the layout may lack.
+  if LVersion < HELPCHAT_PANEL_TEMPLATE_VERSION then
+  begin
+    LMissing := '';
+    LText := WithoutComments(AHtml);
+    for LId in HELPCHAT_PANEL_OPTIONAL_IDS do
+      if not HasElementId(LText, LId) then
+      begin
+        if LMissing <> '' then
+          LMissing := LMissing + ', ';
+        LMissing := LMissing + LId;
+      end;
+    if LMissing <> '' then
+      Result := Result + ['the panel does not offer what these elements would show: ' + LMissing];
+  end;
+end;
+
+class function THelpChatPanel.PanelTemplate(const ATemplateFile: string): string;
+var
+  LFileName, LError: string;
+begin
+  LFileName := ATemplateFile.Trim;
+  if LFileName = '' then
+    Exit('');
+  if not TPath.IsPathRooted(LFileName) then
+    LFileName := TPath.Combine(ExtractFilePath(ParamStr(0)), LFileName);
+  if not TFile.Exists(LFileName) then
+    raise EHelpChatConfigError.CreateFmt('The panel template "%s" was not found',
+      [LFileName]);
+  Result := TFile.ReadAllText(LFileName, TEncoding.UTF8);
+  LError := TemplateError(Result);
+  if LError <> '' then
+    raise EHelpChatConfigError.CreateFmt('The panel template "%s" cannot be used: %s',
+      [LFileName, LError]);
 end;
 
 /// <summary>A file of the application or the resource behind it. The three
@@ -649,22 +889,25 @@ class function THelpChatPanel.PreviewPage(const AOptions: THelpChatPanelOptions;
 var
   LStart, LEnd: Integer;
   LOptions: THelpChatPanelOptions;
+  LMatch: TMatch;
 begin
   LOptions := AOptions;
   // Nobody to receive what the page asks of its host.
   LOptions.HostCommands := False;
   Result := RenderPage(LOptions);
-  // The conversation is written in place of the element that would ask the
-  // server for it, so no history request replaces it.
-  LStart := Result.IndexOf('<main id="hc-body"');
-  if LStart < 0 then
+  // The conversation is written into the element that would ask the server
+  // for it, and its request taken away, so no history replaces it - whatever
+  // element the layout made it.
+  LMatch := TRegEx.Match(Result, '<(\w+)[^>]*\bid\s*=\s*["'']hc-body["''][^>]*>', [roIgnoreCase]);
+  if not LMatch.Success then
     Exit;
-  LEnd := Result.IndexOf('</main>', LStart);
+  LStart := LMatch.Index - 1;
+  LEnd := Result.IndexOf('</' + LMatch.Groups[1].Value, LStart + LMatch.Length);
   if LEnd < 0 then
     Exit;
   Result := Result.Substring(0, LStart) +
-    '<main id="hc-body" class="hc-chat-body">' + ABodyHtml +
-    Result.Substring(LEnd);
+    TRegEx.Replace(LMatch.Value, '\shx-(get|trigger|swap)\s*=\s*"[^"]*"', '', [roIgnoreCase]) +
+    ABodyHtml + Result.Substring(LEnd);
 end;
 
 class function THelpChatPanel.WithContextLine(const AHtml: string;
@@ -683,6 +926,66 @@ begin
     LLine := LLine + ' hc-chat-context-top';
   LLine := LLine + '" title="' + TNetEncoding.HTML.Encode(AContext.SummaryFields) + '">' +
     TNetEncoding.HTML.Encode(AContext.Summary) + '</div>';
+  if APosition = cpShowBottom then
+    Exit(StringReplace(Result, EMPTY_LINE, LLine, []));
+  Result := StringReplace(Result, EMPTY_LINE, '', []);
+  P := Result.IndexOf('</header>');
+  if P >= 0 then
+    Result := Result.Insert(P + Length('</header>'), LLine);
+end;
+
+class function THelpChatPanel.WithHeaderButtons(const AHtml, ALanguageSvg,
+  ALanguageTip, AModelSvg, AModelTip: string; const AChats: Boolean): string;
+
+  function Js(const AText: string): string;
+  var
+    LValue: TJSONString;
+  begin
+    LValue := TJSONString.Create(AText);
+    try
+      // Inside a script element "</" could close it: an SVG is full of them.
+      Result := LValue.ToJSON.Replace('</', '<\/');
+    finally
+      LValue.Free;
+    end;
+  end;
+
+var
+  LScript: string;
+  LEnd: Integer;
+begin
+  LScript := '<script>(function(){' +
+    'function show(id,svg,tip){var b=document.getElementById(id);' +
+    'if(!b||!svg)return;b.innerHTML=svg;b.title=tip;' +
+    'b.setAttribute("aria-label",tip);b.hidden=false;}' +
+    'show("hc-lang",' + Js(ALanguageSvg) + ',' + Js(ALanguageTip) + ');' +
+    'show("hc-agent",' + Js(AModelSvg) + ',' + Js(AModelTip) + ');';
+  if AChats then
+    LScript := LScript + 'var c=document.getElementById("hc-chats-btn");if(c)c.hidden=false;';
+  LScript := LScript + '})();</script>';
+  LEnd := AHtml.ToLower.LastIndexOf('</body>');
+  if LEnd < 0 then
+    Result := AHtml + LScript
+  else
+    Result := AHtml.Substring(0, LEnd) + LScript + AHtml.Substring(LEnd);
+end;
+
+class function THelpChatPanel.WithChatTitleLine(const AHtml: string;
+  const APosition: THelpChatContextPosition; const ATitle: string): string;
+const
+  EMPTY_LINE = '<div id="hc-chat-name" class="hc-chat-context hc-chat-name" hidden></div>';
+var
+  LLine: string;
+  P: Integer;
+begin
+  Result := AHtml;
+  if (APosition = cpHide) or (Trim(ATitle) = '') or not Result.Contains(EMPTY_LINE) then
+    Exit;
+  LLine := '<div id="hc-chat-name" class="hc-chat-context hc-chat-name';
+  if APosition = cpShowTop then
+    LLine := LLine + ' hc-chat-context-top';
+  LLine := LLine + '" title="' + TNetEncoding.HTML.Encode(ATitle) + '">' +
+    TNetEncoding.HTML.Encode(ATitle) + '</div>';
   if APosition = cpShowBottom then
     Exit(StringReplace(Result, EMPTY_LINE, LLine, []));
   Result := StringReplace(Result, EMPTY_LINE, '', []);

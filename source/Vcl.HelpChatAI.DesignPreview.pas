@@ -353,6 +353,8 @@ begin
       Result := Result + [THelpChatIssue.Create(hikInfo, 'Configuration file', LFile)];
     Result := Result + HelpChatCheckProfile(AChat.Profile, LConfigFiles);
     Result := Result + HelpChatCheckSettings(LSettings);
+    Result := Result + HelpChatCheckPanelTemplate(
+      HelpChatFileInFolder(AChat.PanelTemplateFile, LBaseFolder));
     // "Nobody registered it" means something else here than at run time.
     if (Trim(LSettings.Provider) <> '') and
        not THelpChatProviderRegistry.IsRegistered(LSettings.Provider) then
@@ -667,6 +669,7 @@ begin
     // here is bds.exe: the copy gets them as the application would find
     // them, in the folder of the project.
     LClone.PanelStyleSheet := HelpChatFileInFolder(LClone.PanelStyleSheet, LBaseFolder);
+    LClone.PanelTemplateFile := HelpChatFileInFolder(LClone.PanelTemplateFile, LBaseFolder);
     LClone.PdfStyleSheet := HelpChatFileInFolder(LClone.PdfStyleSheet, LBaseFolder);
     LClone.PdfHeaderFile := HelpChatFileInFolder(LClone.PdfHeaderFile, LBaseFolder);
     LClone.PdfFooterFile := HelpChatFileInFolder(LClone.PdfFooterFile, LBaseFolder);

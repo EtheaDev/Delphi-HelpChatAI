@@ -140,8 +140,11 @@ type
     ProfileHintLabel: TLabel;
     SettingsList: TListView;
     EditPanel: TPanel;
+    EditHeaderPanel: TPanel;
     SettingLabel: TLabel;
     HintLabel: TLabel;
+    EditButtonsPanel: TPanel;
+    EditValuePanel: TPanel;
     ValueMemo: TMemo;
     SecretEdit: TEdit;
     ShowSecretCheck: TCheckBox;
@@ -291,6 +294,10 @@ type
     FCheckEntryHint: string;
     /// <summary>True once the window is shown: the preview waits for it.</summary>
     FShown: Boolean;
+    /// <summary>The edit panel as tall as its header - the name and the
+    /// hint, which wraps over the whole width - plus the room of the
+    /// editors and the buttons beside them.</summary>
+    procedure EditHeaderPanelResize(Sender: TObject);
     /// <summary>Shows the hint of the item selected in <c>ValueChecks</c>
     /// under the caption of the setting.</summary>
     procedure ValueChecksClick(Sender: TObject);
@@ -597,6 +604,12 @@ begin
   end;
 end;
 
+procedure TVclHelpChatConfigEditor.EditHeaderPanelResize(Sender: TObject);
+begin
+  // 144 pixels at 96 DPI: three rows of buttons and a memo worth writing in.
+  EditPanel.Height := EditHeaderPanel.Height + MulDiv(144, CurrentPPI, 96);
+end;
+
 procedure TVclHelpChatConfigEditor.FormCreate(Sender: TObject);
 var
   LStyle: TCustomStyleServices;
@@ -612,6 +625,7 @@ var
 
 begin
   ValueChecks.OnClick := ValueChecksClick;
+  EditHeaderPanel.OnResize := EditHeaderPanelResize;
   // The editor lives inside the IDE: it follows its light or dark theme, the
   // way the editors of SVGIconImageList do. Delphi 10.4 does not give its
   // theme font to a form of a package; from 11 on ApplyTheme does.
@@ -952,7 +966,7 @@ begin
         end;
         // A caption with the actions does not fit the narrow list of the
         // form file: as wide as the room left of the buttons.
-        ValueChecks.Width := ToProfileButton.Left - 2 * ValueChecks.Left;
+        ValueChecks.Width := EditValuePanel.ClientWidth - 2 * ValueChecks.Left;
         ValueChecks.Visible := True;
       end;
   else
@@ -1626,7 +1640,7 @@ end;
 
 procedure TVclHelpChatConfigEditor.RefreshPreview;
 var
-  LFrom, LError, LIcon, LStyleSheet: string;
+  LFrom, LError, LIcon, LStyleSheet, LTemplate: string;
   LCommands: THelpChatCommands;
 begin
   if not FShown or (PageControl.ActivePage <> AppearanceTab) then
@@ -1654,15 +1668,17 @@ begin
     Exit;
   LIcon := '';
   LStyleSheet := '';
+  LTemplate := '';
   LCommands := HELPCHAT_DEF_COMMANDS;
   if Assigned(FChat) then
   begin
     LIcon := HelpChatIconDataUri(FChat.Images, FChat.ImageIndex, FChat.ImageName);
     LStyleSheet := FChat.PanelStyleSheet;
+    LTemplate := FChat.PanelTemplateFile;
     LCommands := FChat.EnabledCommands;
   end;
   FPendingPreview := FController.AppearancePreview(ThemeSwitch.State = tssOn, LIcon,
-    LStyleSheet, LCommands, LError);
+    LStyleSheet, LCommands, LError, LTemplate);
   StyleSheetErrorLabel.Caption := LError;
   if FPreviewBrowser.WebViewCreated then
     FPreviewBrowser.NavigateToString(FPendingPreview)

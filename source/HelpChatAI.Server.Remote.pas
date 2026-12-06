@@ -78,6 +78,7 @@ uses
   HelpChatAI.Types,
   HelpChatAI.Settings,
   HelpChatAI.Storage,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Engine,
   HelpChatAI.Panel,
   HelpChatAI.Server;
@@ -234,6 +235,11 @@ type
     FOnAuthenticate: THelpChatAuthenticateEvent;
     FOnLog: THelpChatServerLogEvent;
     FOnProfileSettings: THelpChatProfileSettingsEvent;
+    // The chat history of the users, over ConversationStorage: created at
+    // the first use, kept until the destructor.
+    FChatHistory: THelpChatChatHistory;
+    FChatStorage: IHelpChatStorage;
+    FChatLock: TCriticalSection;
     function GetIdleMinutes: Integer;
     procedure SetIdleMinutes(const Value: Integer);
     /// <summary>Exact, case-sensitive match against <c>AppKeys</c>; an empty
@@ -243,6 +249,15 @@ type
     /// assistant (the name it always had), the profile in front of it for
     /// the others - the same user has one conversation per profile.</summary>
     function ConversationFile(const AProfile, AConversationKey: string): string;
+    /// <summary>The folder of the chat history of a conversation: its file
+    /// name without the extension, next to it.</summary>
+    function ChatFolder(const AProfile, AConversationKey: string): string;
+    /// <summary>The chat history of a conversation of AEngine: none for an
+    /// anonymous session (nobody can come back to it), without persistence,
+    /// with <c>MaxStoredChats</c> 0 in the settings of that engine, or with a
+    /// <c>StorageProvider</c> that takes conversations and not chats.</summary>
+    function ChatsOfKey(const AEngine: THelpChatEngine; const AProfile,
+      AConversationKey, ASessionId: string): THelpChatChats;
     /// <summary>True when a session other than <c>AExceptToken</c> works on
     /// that conversation of that engine. Called with the lock held.</summary>
     function KeyInUse(const AEngine: THelpChatEngine;
@@ -318,6 +333,8 @@ type
     function CanSelectLanguage(const AEngine: THelpChatEngine): Boolean; override;
     /// <summary><see cref="ClientActions" />.</summary>
     function AcceptsClientActions: Boolean; override;
+    /// <summary>The chats the server keeps for the user of the session.</summary>
+    function ChatsFor(const ASession: THelpChatServerSession): THelpChatChats; override;
     /// <summary>A sentence that says nothing about this machine: what an
     /// exception carries - a path, an address, the name of a file - goes to
     /// <c>OnLog</c>, not to whoever sent the request.</summary>
@@ -523,6 +540,7 @@ begin
   FRetired := TList<TPair<TDateTime, THelpChatServerSession>>.Create;
   FProfileEngines := TObjectDictionary<string, THelpChatEngine>.Create([doOwnsValues]);
   FEnginesLock := TCriticalSection.Create;
+  FChatLock := TCriticalSection.Create;
   FAppKeys := TStringList.Create;
   FAppKeys.CaseSensitive := True;
   FStorage := hssMemory;
@@ -547,6 +565,8 @@ begin
   // engine waits for its workers when it is freed.
   FreeAndNil(FProfileEngines);
   FreeAndNil(FEnginesLock);
+  FreeAndNil(FChatHistory);
+  FreeAndNil(FChatLock);
   FreeAndNil(FAppKeys);
   FreeAndNil(FLock);
   inherited;
@@ -712,6 +732,46 @@ begin
       HelpChatKeyToFileName(LowerCase(AProfile) + ':' + AConversationKey));
 end;
 
+function THelpChatRemoteServer.ChatFolder(const AProfile, AConversationKey: string): string;
+begin
+  Result := TPath.ChangeExtension(ConversationFile(AProfile, AConversationKey), '');
+  Result := Result.TrimRight(['.']);
+end;
+
+function THelpChatRemoteServer.ChatsOfKey(const AEngine: THelpChatEngine; const AProfile,
+  AConversationKey, ASessionId: string): THelpChatChats;
+var
+  LStorage: IHelpChatStorage;
+begin
+  Result := Default(THelpChatChats);
+  Result.Profile := AProfile;
+  Result.Key := AConversationKey;
+  Result.MaxChats := AEngine.Settings.MaxStoredChats;
+  if not Persists or (Result.MaxChats = 0) or
+     (AConversationKey = HELPCHAT_KEY_SESSION_PREFIX + ASessionId) then
+    Exit;
+  FChatLock.Enter;
+  try
+    if not Assigned(FChatHistory) then
+    begin
+      LStorage := ConversationStorage;
+      if not (LStorage.Handles(hskChatIndex) and LStorage.Handles(hskChat)) then
+        Exit;
+      FChatStorage := LStorage;
+      FChatHistory := THelpChatChatHistory.Create(FChatStorage);
+    end;
+    Result.History := FChatHistory;
+  finally
+    FChatLock.Leave;
+  end;
+end;
+
+function THelpChatRemoteServer.ChatsFor(const ASession: THelpChatServerSession): THelpChatChats;
+begin
+  Result := ChatsOfKey(EngineOf(ASession), ASession.Profile, ASession.ConversationKey,
+    ASession.Id);
+end;
+
 function THelpChatRemoteServer.Persists: Boolean;
 begin
   Result := (Assigned(FStorageProvider) and FStorageProvider.Handles(hskConversation)) or
@@ -724,20 +784,42 @@ begin
     Exit(FStorageProvider);
   Result := THelpChatFileStorage.Create(
     function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    var
+      LOwner, LId: string;
     begin
-      Result := ConversationFile(AProfile, AKey);
-    end, [hskConversation]);
+      case AKind of
+        hskChatIndex: Result := TPath.Combine(ChatFolder(AProfile, AKey),
+          HELPCHAT_CHATS_INDEX_NAME + '.json');
+        hskChat:
+          if HelpChatSplitChatKey(AKey, LOwner, LId) and (LId <> '') then
+            Result := TPath.Combine(ChatFolder(AProfile, LOwner), LId + '.json')
+          else
+            Result := '';
+      else
+        Result := ConversationFile(AProfile, AKey);
+      end;
+    end, [hskConversation, hskChatIndex, hskChat]);
 end;
 
 procedure THelpChatRemoteServer.LoadConversation(const AEngine: THelpChatEngine;
   const AProfile, AConversationKey: string);
 var
   LText: string;
+  LChats: THelpChatChats;
 begin
   // Only when nothing is in memory for that key: a second device of the same
   // user joins the live conversation instead of reloading an older copy.
   if not Persists or (AEngine.Store.Count(AConversationKey) > 0) then
     Exit;
+  // With a chat history: the chat the user had open, or - the first time -
+  // the conversation of before, which becomes the first chat. An anonymous
+  // session never gets here with one (its key is new).
+  LChats := ChatsOfKey(AEngine, AProfile, AConversationKey, '');
+  if LChats.Available then
+  begin
+    AEngine.RestoreChat(LChats, ConversationStorage);
+    Exit;
+  end;
   try
     if ConversationStorage.Read(hskConversation, AProfile, AConversationKey, LText) and
        (LText <> '') then
@@ -749,6 +831,8 @@ begin
 end;
 
 procedure THelpChatRemoteServer.SaveConversation(const ASession: THelpChatServerSession);
+var
+  LChats: THelpChatChats;
 begin
   if not Persists then
     Exit;
@@ -757,6 +841,12 @@ begin
   // ever. A key the application gave (OnAuthenticate) is not that one.
   if ASession.ConversationKey = HELPCHAT_KEY_SESSION_PREFIX + ASession.Id then
     Exit;
+  LChats := ChatsFor(ASession);
+  if LChats.Available then
+  begin
+    EngineOf(ASession).SaveChat(LChats);
+    Exit;
+  end;
   try
     ConversationStorage.Write(hskConversation, ASession.Profile, ASession.ConversationKey,
       EngineOf(ASession).Store.ToJSON(ASession.ConversationKey));
@@ -960,6 +1050,10 @@ begin
     LSession.SetThemeCss(FormField(LBody, 'themeCss'));
     LSession.SetAssistant(FormField(LBody, 'assistantName'),
       FormField(LBody, 'assistantIcon'));
+    // A layout the panel could not work with is not taken: the client gets
+    // the built-in one, as with POST /api/template.
+    if THelpChatPanel.TemplateError(FormField(LBody, 'panelTemplate')) = '' then
+      LSession.SetPanelTemplate(FormField(LBody, 'panelTemplate'));
     FSessions.Add(LToken, LSession);
   finally
     FLock.Leave;

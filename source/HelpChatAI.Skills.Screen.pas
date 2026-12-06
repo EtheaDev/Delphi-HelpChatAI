@@ -186,6 +186,14 @@ type
     /// <summary>Presses the button of that id; with <c>AQueued</c> right
     /// after the action answered.</summary>
     procedure Press(const ACommandId: string; const AQueued: Boolean); virtual; abstract;
+    /// <summary>What the skill <c>menus</c> offers: one entry per action
+    /// bound to a menu item or a control the user can reach now (the saves
+    /// already left out). Empty for a framework that has none. The caller
+    /// frees the list.</summary>
+    function ActionCommands: THelpChatSkillCommandList; virtual;
+    /// <summary>Runs the action of that id; with <c>AQueued</c> right after
+    /// the action of the assistant answered.</summary>
+    procedure RunActionCommand(const ACommandId: string; const AQueued: Boolean); virtual;
     /// <summary>What the events of the framework receive as Sender.</summary>
     property Sender: TObject read FSender;
   end;
@@ -199,6 +207,9 @@ type
     /// <summary>The screen that assistant is working on; nil when there is
     /// none. The caller frees it.</summary>
     class function CreateScreen(const AHost: TComponent): THelpChatScreen; virtual; abstract;
+    /// <summary>True when its screen implements <c>ActionCommands</c>: the
+    /// skill <c>menus</c> is offered only then.</summary>
+    class function SupportsActionCommands: Boolean; virtual;
   end;
 
   THelpChatScreenProviderClass = class of THelpChatScreenProvider;
@@ -313,6 +324,11 @@ function HelpChatScreenListCommands(const AScreen: THelpChatScreen): string;
 /// <summary><c>press_command</c>.</summary>
 function HelpChatScreenPress(const AScreen: THelpChatScreen; const ACommand: string;
   const AQueued: Boolean): string;
+/// <summary><c>list_menu_commands</c>.</summary>
+function HelpChatScreenListActionCommands(const AScreen: THelpChatScreen): string;
+/// <summary><c>run_menu_command</c>.</summary>
+function HelpChatScreenRunActionCommand(const AScreen: THelpChatScreen; const ACommand: string;
+  const AQueued: Boolean): string;
 /// <summary><c>count_records</c>.</summary>
 function HelpChatScreenCount(const AScreen: THelpChatScreen; const AList: string): string;
 /// <summary><c>find_record</c>. Refused while the list, or a detail of it,
@@ -385,6 +401,23 @@ constructor THelpChatScreen.Create(const ASender: TObject);
 begin
   inherited Create;
   FSender := ASender;
+end;
+
+function THelpChatScreen.ActionCommands: THelpChatSkillCommandList;
+begin
+  Result := THelpChatSkillCommandList.Create(True);
+end;
+
+procedure THelpChatScreen.RunActionCommand(const ACommandId: string; const AQueued: Boolean);
+begin
+  raise Exception.Create('The screens of this framework run no menu command.');
+end;
+
+{ THelpChatScreenProvider }
+
+class function THelpChatScreenProvider.SupportsActionCommands: Boolean;
+begin
+  Result := False;
 end;
 
 { data helpers }
@@ -1338,6 +1371,56 @@ begin
     'list_commands show it now.', [LCaption, AScreen.Title]);
 end;
 
+function HelpChatScreenListActionCommands(const AScreen: THelpChatScreen): string;
+var
+  LCommands: THelpChatSkillCommandList;
+  LCommand: THelpChatSkillCommand;
+begin
+  LCommands := CheckScreen(AScreen).ActionCommands;
+  try
+    if LCommands.Count = 0 then
+      Exit(Format('The screen "%s" has no menu item or command the assistant may run now.',
+        [AScreen.Title]));
+    Result := Format('Menu items and commands of "%s" the assistant may run now ' +
+      '(id | caption, a menu item with its path | shortcut), then what each does:', [AScreen.Title]);
+    for LCommand in LCommands do
+    begin
+      Result := Result + sLineBreak + Format('- %s | %s | %s', [LCommand.Id, LCommand.Caption,
+        IfThen(LCommand.ShortCut <> '', LCommand.ShortCut, '-')]);
+      if LCommand.Hint <> '' then
+        Result := Result + sLineBreak + '  ' + LCommand.Hint;
+    end;
+    Result := Result + sLineBreak + 'Saving or confirming is never among them: the user does it. ' +
+      'run_menu_command runs one; never mention menu items or commands that are not listed here ' +
+      'or by list_commands.';
+  finally
+    LCommands.Free;
+  end;
+end;
+
+function HelpChatScreenRunActionCommand(const AScreen: THelpChatScreen; const ACommand: string;
+  const AQueued: Boolean): string;
+var
+  LCommands: THelpChatSkillCommandList;
+  LCommand: THelpChatSkillCommand;
+  LId, LCaption: string;
+begin
+  LCommands := CheckScreen(AScreen).ActionCommands;
+  try
+    LCommand := HelpChatFindScreenCommand(LCommands, ACommand);
+    if LCommand = nil then
+      raise Exception.CreateFmt('The screen "%s" has no menu item or command "%s" the assistant ' +
+        'may run: list_menu_commands lists them.', [AScreen.Title, ACommand]);
+    LId := LCommand.Id;
+    LCaption := LCommand.Caption;
+  finally
+    LCommands.Free;
+  end;
+  AScreen.RunActionCommand(LId, AQueued);
+  Result := Format('Ran "%s" on "%s". What it does is up to the application: describe_form or ' +
+    'list_menu_commands show the screen now.', [LCaption, AScreen.Title]);
+end;
+
 { records }
 
 function FindList(const ALists: TArray<THelpChatDataList>; const AText: string;
@@ -1583,6 +1666,17 @@ type
   protected
     procedure RegisterActions; override;
   public
+    class function SkillName: string; override;
+    class function SkillDescription(const ALanguage: THelpChatLanguage = hclAuto): string; override;
+  end;
+
+  // The menu items and the controls bound to an action: offered only by a
+  // framework whose screen finds them (SupportsActionCommands).
+  TMenusSkill = class(TScreenSkill)
+  protected
+    procedure RegisterActions; override;
+  public
+    class function Supports(const AHost: TComponent): Boolean; override;
     class function SkillName: string; override;
     class function SkillDescription(const ALanguage: THelpChatLanguage = hclAuto): string; override;
   end;
@@ -1865,6 +1959,95 @@ begin
           if LScreen = nil then
             Exit;
           LCommands := LScreen.Commands;
+          LCommand := HelpChatFindScreenCommand(LCommands, AArgs.AsString('command'));
+          if Assigned(LCommand) then
+          begin
+            ASummary := HelpChatMsgFmt(hcmSkillPress, [LCommand.Caption, LScreen.Title]);
+            AValues := nil;
+          end;
+        finally
+          LCommands.Free;
+          LScreen.Free;
+        end;
+      end;
+end;
+
+{ TMenusSkill }
+
+class function TMenusSkill.Supports(const AHost: TComponent): Boolean;
+var
+  LProvider: THelpChatScreenProviderClass;
+begin
+  LProvider := HelpChatScreenProviderFor(AHost);
+  Result := Assigned(LProvider) and LProvider.SupportsActionCommands;
+end;
+
+class function TMenusSkill.SkillName: string;
+begin
+  Result := HELPCHAT_SKILL_MENUS;
+end;
+
+class function TMenusSkill.SkillDescription(const ALanguage: THelpChatLanguage): string;
+begin
+  Result := HelpChatMsg(hcmSkillMenus, ALanguage);
+end;
+
+procedure TMenusSkill.RegisterActions;
+var
+  LAction: THelpChatAction;
+begin
+  AddAction('list_menu_commands',
+    'Lists the menu items of the screen the user is working on, and the other commands ' +
+    'bound to an action that the user can reach now, beyond the buttons of list_commands: ' +
+    'id, caption (a menu item with its path, "File > Export"), shortcut and what each does. ' +
+    'Call it before run_menu_command. Saving or confirming is never among them: the user ' +
+    'does that.',
+    [],
+    procedure(const AArgs: THelpChatActionArgs; var AResult: string)
+    var
+      LScreen: THelpChatScreen;
+    begin
+      LScreen := Screen;
+      try
+        AResult := HelpChatScreenListActionCommands(CheckScreen(LScreen));
+      finally
+        LScreen.Free;
+      end;
+    end, False);
+
+  LAction := AddAction('run_menu_command',
+    'Runs a menu item or a command of the screen the user is working on, as if the user ' +
+    'chose it (its id or caption from list_menu_commands): you CAN run them with this action, ' +
+    'never ask the user to do it. Never invent menu items or commands that ' +
+    'list_menu_commands does not show.',
+    [THelpChatActionParam.Create('command', 'Id or caption of the menu item or command, as ' +
+      'returned by list_menu_commands.')],
+    procedure(const AArgs: THelpChatActionArgs; var AResult: string)
+    var
+      LScreen: THelpChatScreen;
+    begin
+      LScreen := Screen;
+      try
+        AResult := HelpChatScreenRunActionCommand(CheckScreen(LScreen), AArgs.AsString('command'), True);
+      finally
+        LScreen.Free;
+      end;
+    end, True);
+  if Assigned(LAction) then
+    LAction.OnDisplay :=
+      procedure(const AArgs: THelpChatActionArgs; var ASummary: string;
+        var AValues: TArray<TPair<string, string>>)
+      var
+        LScreen: THelpChatScreen;
+        LCommands: THelpChatSkillCommandList;
+        LCommand: THelpChatSkillCommand;
+      begin
+        LScreen := Screen;
+        LCommands := nil;
+        try
+          if LScreen = nil then
+            Exit;
+          LCommands := LScreen.ActionCommands;
           LCommand := HelpChatFindScreenCommand(LCommands, AArgs.AsString('command'));
           if Assigned(LCommand) then
           begin
@@ -2225,12 +2408,14 @@ initialization
   HelpChatRegisterSkill(TCommandsSkill);
   HelpChatRegisterSkill(TRecordsSkill);
   HelpChatRegisterSkill(TPagesSkill);
+  HelpChatRegisterSkill(TMenusSkill);
 
 finalization
   HelpChatUnregisterSkill(TFormsSkill);
   HelpChatUnregisterSkill(TCommandsSkill);
   HelpChatUnregisterSkill(TRecordsSkill);
   HelpChatUnregisterSkill(TPagesSkill);
+  HelpChatUnregisterSkill(TMenusSkill);
   FreeAndNil(GProviders);
 
 end.

@@ -63,12 +63,19 @@ body {
 .hc-chat-header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 6px 12px; background: var(--hc-surface);
-  border-bottom: 1px solid var(--hc-border); flex: 0 0 auto;
-  /* Above the footer, which comes later and has a shadow of its own: the
-     lists that drop down from the header must cover it, not slide under it. */
+  border-bottom: 1px solid var(--hc-border);
+  /* The lists that drop down from it are placed against it */
+  position: relative;
+}
+/* The upper band: the header and the lines shown on top, with one shadow
+   under the whole of it - the footer is the same at the bottom. Above the
+   footer, which comes later and has a shadow of its own: the lists that drop
+   down from the header must cover it, not slide under it. */
+.hc-chat-top {
+  flex: 0 0 auto; background: var(--hc-surface);
   position: relative; z-index: 3; box-shadow: 0 2px 6px var(--hc-shadow);
 }
-/* The name of the assistant, with the icon of the bubble when the host sent
+, with the icon of the bubble when the host sent
    one (a data: URI: the CSP allows no other source for an image). The name is
    the part that gives way when the panel is narrow. */
 .hc-chat-brand {
@@ -311,9 +318,39 @@ body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .hc-chat-context.hc-chat-context-top {
-  flex: 0 0 auto; margin: 0; padding: 3px 12px; background: var(--hc-surface);
-  border-bottom: 1px solid var(--hc-border);
+  margin: 0; padding: 3px 12px; border-bottom: 1px solid var(--hc-border);
 }
+/* The title of the chat (ShowChatTitle): the same line, a little stronger */
+.hc-chat-name { font-size: 12px; font-weight: 600; color: var(--hc-text); }
+/* With a history the title is clicked to rename the chat */
+.hc-chat-name.hc-chat-name-editable { cursor: pointer; }
+.hc-chat-name.hc-chat-name-editable:hover { color: var(--hc-accent); }
+.hc-chat-name-edit {
+  width: 100%; box-sizing: border-box; margin: 0; padding: 1px 4px;
+  font: inherit; color: var(--hc-text); background: var(--hc-bg);
+  border: 1px solid var(--hc-accent); border-radius: 3px; outline: none;
+}
+/* A glyph drawn with lines rather than filled: the bubble of a new chat */
+.hc-chat-hbtn svg .hc-chat-stroke {
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+/* The menu of the chat history: a row per chat - its title and date, which
+   open it, then the pin and the bin */
+.hc-chat-chats { min-width: 260px; }
+.hc-chat-chat-row { display: flex; align-items: center; gap: 2px; }
+.hc-chat-chat-row .hc-chat-agent-item { flex: 1 1 auto; min-width: 0; }
+.hc-chat-chat-row .hc-chat-agent-name {
+  font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hc-chat-chat-act {
+  flex: 0 0 auto; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--hc-muted); cursor: pointer; opacity: .55;
+}
+.hc-chat-chat-act svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+.hc-chat-chat-row:hover .hc-chat-chat-act, .hc-chat-chat-act:focus { opacity: 1; }
+.hc-chat-chat-act:hover { background: var(--hc-bg); color: var(--hc-text); }
+.hc-chat-chat-act[aria-pressed="true"] { opacity: 1; color: var(--hc-accent); }
+.hc-chat-chats-empty { padding: 8px; color: var(--hc-muted); font-size: 12px; }
 .hc-chat-chip {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
   padding: 4px 4px 4px 8px; border: 1px solid var(--hc-border); border-radius: 10px;

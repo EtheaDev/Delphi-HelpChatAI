@@ -45,7 +45,7 @@ uses
 
 const
   /// <summary>Library version (major.minor.release).</summary>
-  HELPCHAT_VERSION = '2.5.0';
+  HELPCHAT_VERSION = '2.6.0';
 
 type
   /// <summary>Author of a chat message.</summary>
@@ -199,7 +199,18 @@ type
     /// joined by an ellipsis), sized for a model prompt. Empty when the
     /// retriever has no text.</summary>
     Excerpt: string;
+    /// <summary>The raw count of the index: occurrences of the words of the
+    /// question in the page, weighted by where they are. It decides whether a
+    /// page is relevant at all; the order of the results comes from
+    /// <c>Rank</c>.</summary>
     Score: Integer;
+    /// <summary>The ranking value <c>Search</c> ordered the pages by: rarity
+    /// of the words, weights, caps and title bonuses. 0 for a page that did
+    /// not come from the ranking of the index, e.g. one an
+    /// <c>OnSearchDocs</c> handler built. With <c>hsrDistinctTitles</c> or
+    /// <c>hsrPinHintPage</c> the results are not necessarily in descending
+    /// Rank.</summary>
+    Rank: Double;
   end;
 
   /// <summary>

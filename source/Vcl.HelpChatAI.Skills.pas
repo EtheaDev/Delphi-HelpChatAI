@@ -234,6 +234,13 @@ type
     /// <summary>For a button of a navigator: what it does to the record;
     /// <c>hnkOther</c> for a plain button.</summary>
     NavigateKind: THelpChatNavigateKind;
+    /// <summary>For a command of the skill <c>menus</c>: the component bound
+    /// to the action - a <c>TMenuItem</c>, a control of any class (then
+    /// <c>Control</c> too) - else nil.</summary>
+    Component: TComponent;
+    /// <summary>For a command of the skill <c>menus</c>: the action it runs,
+    /// else nil.</summary>
+    Action: TBasicAction;
   end;
 
   /// <summary>Which control the skills work on: <c>ATarget</c> arrives as
@@ -346,6 +353,20 @@ function HelpChatVclListCommands(const ARoot: TWinControl; const ASender: TObjec
 /// opens does not keep the model waiting.</summary>
 function HelpChatVclPressCommand(const ARoot: TWinControl; const ACommand: string;
   const AQueued: Boolean; const ASender: TObject = nil): string;
+/// <summary><c>list_menu_commands</c>: one entry per action bound - through
+/// a published <c>Action</c> property, whatever the class - to a component
+/// the user can reach now: an item of the main menu of the form (visible and
+/// enabled up to the bar, shown with its path), a windowed control that
+/// <c>CanFocus</c>, a graphic one shown and enabled. The action enabled and
+/// visible after its <c>Update</c>; the saves and what moves a record being
+/// edited left out, as for the buttons; <c>OnCommand</c> decides last.</summary>
+function HelpChatVclListActionCommands(const ARoot: TWinControl;
+  const ASender: TObject = nil): string;
+/// <summary><c>run_menu_command</c>: clicks the menu item or the control of
+/// that id or caption, as the user would; with <c>AQueued</c> after the
+/// action answered.</summary>
+function HelpChatVclRunActionCommand(const ARoot: TWinControl; const ACommand: string;
+  const AQueued: Boolean; const ASender: TObject = nil): string;
 /// <summary><c>count_records</c>: how many records a list holds, and its
 /// filter; every list when <c>AList</c> is empty.</summary>
 function HelpChatVclCountRecords(const ARoot: TWinControl; const AList: string): string;
@@ -395,12 +416,15 @@ type
     function ActivatePage(const APage: THelpChatSkillPage): string; override;
     function Commands: THelpChatSkillCommandList; override;
     procedure Press(const ACommandId: string; const AQueued: Boolean); override;
+    function ActionCommands: THelpChatSkillCommandList; override;
+    procedure RunActionCommand(const ACommandId: string; const AQueued: Boolean); override;
   end;
 
   TVclScreenProvider = class(THelpChatScreenProvider)
   public
     class function Supports(const AHost: TComponent): Boolean; override;
     class function CreateScreen(const AHost: TComponent): THelpChatScreen; override;
+    class function SupportsActionCommands: Boolean; override;
   end;
 
 const
@@ -2129,6 +2153,216 @@ begin
     TControlAccess(ACommand.Control).Click;
 end;
 
+{ the skill "menus": whatever is bound to an action }
+
+// The action a component is bound to: a published property named Action, of
+// any class, holding a TBasicAction - a TMenuItem, a TToolButton, a control
+// of a third party alike.
+function BoundAction(const AComponent: TComponent): TBasicAction;
+var
+  LObject: TObject;
+begin
+  LObject := HelpChatPropObject(AComponent, 'Action');
+  if LObject is TBasicAction then
+    Result := TBasicAction(LObject)
+  else
+    Result := nil;
+end;
+
+// The menu bar the items of a form are reached from: its own, and for an MDI
+// child the one of the main form too, where its items are merged.
+function MenuItemOfForm(const AItem: TMenuItem; const AForm: TCustomForm): Boolean;
+var
+  LRoot: TMenuItem;
+begin
+  LRoot := AItem;
+  while Assigned(LRoot.Parent) do
+    LRoot := LRoot.Parent;
+  Result := (Assigned(AForm.Menu) and (LRoot = AForm.Menu.Items)) or
+    ((AForm is TForm) and (TForm(AForm).FormStyle = fsMDIChild) and
+     Assigned(Application.MainForm) and Assigned(Application.MainForm.Menu) and
+     (LRoot = Application.MainForm.Menu.Items));
+end;
+
+// An item the user can choose now: visible and enabled up to the bar, no
+// line, no item that only opens a submenu.
+function MenuItemReachable(const AItem: TMenuItem; const AForm: TCustomForm): Boolean;
+var
+  LItem: TMenuItem;
+begin
+  Result := False;
+  if not Assigned(AForm) or AItem.IsLine or (AItem.Count > 0) or not MenuItemOfForm(AItem, AForm) then
+    Exit;
+  LItem := AItem;
+  while Assigned(LItem.Parent) do
+  begin
+    if not LItem.Visible or not LItem.Enabled then
+      Exit;
+    LItem := LItem.Parent;
+  end;
+  Result := True;
+end;
+
+// "File > Export": the captions from the bar down.
+function MenuItemPath(const AItem: TMenuItem): string;
+var
+  LItem: TMenuItem;
+begin
+  Result := '';
+  LItem := AItem;
+  while Assigned(LItem) and Assigned(LItem.Parent) do
+  begin
+    if Result = '' then
+      Result := HelpChatCleanCaption(LItem.Caption)
+    else
+      Result := HelpChatCleanCaption(LItem.Caption) + ' > ' + Result;
+    LItem := LItem.Parent;
+  end;
+end;
+
+// A control the user can reach now, inside the root and not of the chat: a
+// windowed one that can take the focus - which a control on a tab that is
+// not in front cannot -, a graphic one shown and enabled up to the root.
+function ActionControlReachable(const AControl: TControl; const ARoot: TWinControl): Boolean;
+begin
+  if (AControl = ARoot) or not ARoot.ContainsControl(AControl) or IsInsideChat(AControl) then
+    Exit(False);
+  if AControl is TWinControl then
+    Result := TWinControl(AControl).CanFocus
+  else
+    Result := IsShown(AControl) and IsEnabledChain(AControl, ARoot);
+end;
+
+// The action may run now: its OnUpdate asked first, as the VCL does before a
+// menu drops down.
+function ActionAvailable(const AAction: TBasicAction): Boolean;
+begin
+  AAction.Update;
+  Result := not (AAction is TCustomAction) or
+    (TCustomAction(AAction).Enabled and TCustomAction(AAction).Visible);
+end;
+
+procedure CollectActionCommands(const ARoot: TWinControl; const AList: THelpChatSkillCommandList;
+  const ASender: TObject);
+var
+  LForm: TCustomForm;
+  LSeen: TList<TBasicAction>;
+
+  procedure Consider(const AComponent: TComponent);
+  var
+    LAction: TBasicAction;
+    LCommand: THelpChatVclCommand;
+    LIsPost, LMoves: Boolean;
+    LBindSource: TObject;
+    LName: string;
+  begin
+    LAction := BoundAction(AComponent);
+    if (LAction = nil) or LSeen.Contains(LAction) then
+      Exit;
+    if AComponent is TMenuItem then
+    begin
+      if (ARoot <> LForm) or not MenuItemReachable(TMenuItem(AComponent), LForm) then
+        Exit;
+    end
+    else if not (AComponent is TControl) or
+      not ActionControlReachable(TControl(AComponent), ARoot) then
+      Exit;
+    // One entry per action, whatever is bound to it: asked once.
+    LSeen.Add(LAction);
+    if not ActionAvailable(LAction) then
+      Exit;
+    // What the buttons may not do, the menus may not either.
+    if ActionMovesWhileEditing(LAction, ARoot) then
+      Exit;
+    LIsPost := False;
+    if HelpChatBindNavigateAction(LAction, LIsPost, LMoves, LBindSource) and LMoves and
+      HelpChatBindSourceEditing(LBindSource) then
+      Exit;
+    LCommand := THelpChatVclCommand.Create;
+    LCommand.Component := AComponent;
+    LCommand.Action := LAction;
+    LCommand.NavigatorButton := -1;
+    if AComponent is TControl then
+      LCommand.Control := TControl(AComponent);
+    LCommand.Id := LAction.Name;
+    if LCommand.Id = '' then
+      LCommand.Id := AComponent.Name;
+    if LCommand.Id = '' then
+      LCommand.Id := 'command';
+    if AComponent is TMenuItem then
+      LCommand.Caption := MenuItemPath(TMenuItem(AComponent))
+    else if AComponent is TControl then
+      LCommand.Caption := HelpChatCleanCaption(ControlCaption(TControl(AComponent)));
+    if (LCommand.Caption = '') and (LAction is TCustomAction) then
+      LCommand.Caption := HelpChatCleanCaption(TCustomAction(LAction).Caption);
+    if (LCommand.Caption = '') and (AComponent is TControl) and (TControl(AComponent).Hint <> '') then
+      LCommand.Caption := HelpChatCleanCaption(GetShortHint(TControl(AComponent).Hint));
+    if LCommand.Caption = '' then
+      LCommand.Caption := LCommand.Id;
+    if LAction is TCustomAction then
+    begin
+      LCommand.Hint := Trim(GetLongHint(TCustomAction(LAction).Hint));
+      if TCustomAction(LAction).ShortCut <> 0 then
+        LCommand.ShortCut := ShortCutToText(TCustomAction(LAction).ShortCut);
+    end;
+    if SameText(LCommand.Hint, LCommand.Caption) then
+      LCommand.Hint := '';
+    LName := LAction.Name;
+    LCommand.IsSave := HelpChatLooksLikeSave(LCommand.Caption, LName) or IsPostAction(LAction) or
+      LIsPost;
+    AddCommand(AList, LCommand, ASender);
+  end;
+
+  procedure VisitOwned(const AOwner: TComponent);
+  var
+    I: Integer;
+  begin
+    for I := 0 to AOwner.ComponentCount - 1 do
+    begin
+      Consider(AOwner.Components[I]);
+      // A frame owns its own components.
+      if AOwner.Components[I].ComponentCount > 0 then
+        VisitOwned(AOwner.Components[I]);
+    end;
+  end;
+
+  // The controls nobody owns, created in code with a parent only.
+  procedure VisitControls(const AParent: TWinControl);
+  var
+    I: Integer;
+  begin
+    for I := 0 to AParent.ControlCount - 1 do
+    begin
+      Consider(AParent.Controls[I]);
+      if AParent.Controls[I] is TWinControl then
+        VisitControls(TWinControl(AParent.Controls[I]));
+    end;
+  end;
+
+begin
+  LForm := GetParentForm(ARoot);
+  LSeen := TList<TBasicAction>.Create;
+  try
+    if Assigned(LForm) then
+      VisitOwned(LForm);
+    VisitControls(ARoot);
+  finally
+    LSeen.Free;
+  end;
+end;
+
+procedure RunActionCommandOf(const ACommand: THelpChatVclCommand);
+begin
+  // As the user would: the click of the item or of the control runs its
+  // action through its action link, with the component as ActionComponent.
+  if ACommand.Component is TMenuItem then
+    TMenuItem(ACommand.Component).Click
+  else if Assigned(ACommand.Control) then
+    TControlAccess(ACommand.Control).Click
+  else
+    ACommand.Action.Execute;
+end;
+
 { TVclScreen }
 
 constructor TVclScreen.Create(const ARoot: TWinControl; const ASender: TObject);
@@ -2324,7 +2558,63 @@ begin
     LClick;
 end;
 
+function TVclScreen.ActionCommands: THelpChatSkillCommandList;
+begin
+  Result := THelpChatSkillCommandList.Create(True);
+  CollectActionCommands(FRoot, Result, Sender);
+end;
+
+procedure TVclScreen.RunActionCommand(const ACommandId: string; const AQueued: Boolean);
+var
+  LRoot: TWinControl;
+  LSender: TObject;
+  LRun: TThreadProcedure;
+begin
+  LRoot := FRoot;
+  LSender := Sender;
+  // Looked up again when it runs: with AQueued the screen may have changed
+  // meanwhile, and a command that is no longer offered is not run.
+  LRun :=
+    procedure
+    var
+      LCommands: THelpChatSkillCommandList;
+      LCommand: THelpChatSkillCommand;
+      I: Integer;
+      LAlive: Boolean;
+    begin
+      LAlive := False;
+      for I := 0 to Screen.CustomFormCount - 1 do
+        LAlive := LAlive or (Screen.CustomForms[I] = LRoot) or
+          (Screen.CustomForms[I] = GetParentForm(LRoot));
+      if not LAlive then
+        Exit;
+      LCommands := THelpChatSkillCommandList.Create(True);
+      try
+        CollectActionCommands(LRoot, LCommands, LSender);
+        for LCommand in LCommands do
+          if SameText(LCommand.Id, ACommandId) then
+          begin
+            RunActionCommandOf(THelpChatVclCommand(LCommand));
+            Break;
+          end;
+      finally
+        LCommands.Free;
+      end;
+    end;
+  // After the answer: an action that opens a modal window would otherwise
+  // keep the model waiting until the user closes it.
+  if AQueued then
+    TThread.ForceQueue(nil, LRun)
+  else
+    LRun;
+end;
+
 { TVclScreenProvider }
+
+class function TVclScreenProvider.SupportsActionCommands: Boolean;
+begin
+  Result := True;
+end;
 
 class function TVclScreenProvider.Supports(const AHost: TComponent): Boolean;
 begin
@@ -2425,6 +2715,31 @@ begin
   LScreen := NewScreen(ARoot, ASender);
   try
     Result := HelpChatScreenPress(LScreen, ACommand, AQueued);
+  finally
+    LScreen.Free;
+  end;
+end;
+
+function HelpChatVclListActionCommands(const ARoot: TWinControl; const ASender: TObject): string;
+var
+  LScreen: TVclScreen;
+begin
+  LScreen := NewScreen(ARoot, ASender);
+  try
+    Result := HelpChatScreenListActionCommands(LScreen);
+  finally
+    LScreen.Free;
+  end;
+end;
+
+function HelpChatVclRunActionCommand(const ARoot: TWinControl; const ACommand: string;
+  const AQueued: Boolean; const ASender: TObject): string;
+var
+  LScreen: TVclScreen;
+begin
+  LScreen := NewScreen(ARoot, ASender);
+  try
+    Result := HelpChatScreenRunActionCommand(LScreen, ACommand, AQueued);
   finally
     LScreen.Free;
   end;

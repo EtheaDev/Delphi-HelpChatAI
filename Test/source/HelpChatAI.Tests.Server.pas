@@ -52,6 +52,8 @@ type
     [Test] procedure Stop_Start_Again;
     [Test] procedure Page_CarriesTheHostTheme;
     [Test] procedure Page_CarriesTheAssistant_SetAndPosted;
+    [Test] procedure Page_CarriesTheTemplate_SetAndPosted;
+    [Test] procedure Check_SaysWhatTheTemplateLacks;
     [Test] procedure Attach_Upload_List_Remove;
     [Test] procedure Attach_RefusedType_AnswersWithTheSentence;
     [Test] procedure Attach_Disabled_IsRefused;
@@ -654,6 +656,55 @@ begin
   Assert.Contains(LPage, '<title>Eva</title>');
   Assert.DoesNotContain(LPage, '<img class="hc-chat-icon"',
     'no icon: no img at all - the class itself stays in the stylesheet');
+end;
+
+procedure TServerTests.Page_CarriesTheTemplate_SetAndPosted;
+const
+  LAYOUT = '<!-- hc-template 1 --><div class="acme">ACME</div>' +
+    '<div id="hc-body"></div><form id="hc-form"><textarea id="hc-input" name="message">' +
+    '</textarea><button id="hc-send">Go</button></form>';
+var
+  LPage: string;
+begin
+  LPage := FClient.Get(FTransport.GetPanelUrl).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LPage, 'id="hc-chats-btn"', 'nothing set: the built-in layout');
+  FTransport.SetPanelTemplate(LAYOUT);
+  Assert.AreEqual(LAYOUT, FTransport.GetPanelTemplate);
+  LPage := FClient.Get(FTransport.GetPanelUrl).ContentAsString(TEncoding.UTF8);
+  Assert.Contains(LPage, '<div class="acme">ACME</div>');
+  Assert.DoesNotContain(LPage, 'id="hc-chats-btn"');
+  Assert.Contains(LPage, 'Content-Security-Policy');
+
+  // Over HTTP, as a remote client sends it: a layout the panel could not
+  // work with is refused, and the one in force stays.
+  Assert.AreEqual(400, Post(HELPCHAT_API_TEMPLATE, 'template=' +
+    TNetEncoding.URL.EncodeForm('<div id="hc-body"></div>')).StatusCode);
+  Assert.Contains(FClient.Get(FTransport.GetPanelUrl).ContentAsString(TEncoding.UTF8), 'ACME');
+  // Empty goes back to the built-in one.
+  Assert.AreEqual(200, Post(HELPCHAT_API_TEMPLATE, 'template=').StatusCode);
+  LPage := FClient.Get(FTransport.GetPanelUrl).ContentAsString(TEncoding.UTF8);
+  Assert.DoesNotContain(LPage, 'ACME');
+  Assert.Contains(LPage, 'id="hc-chats-btn"');
+  FTransport.SetPanelTemplate('');
+end;
+
+procedure TServerTests.Check_SaysWhatTheTemplateLacks;
+var
+  LText: string;
+begin
+  // No version line: it may be older than the library, and what it lacks is named.
+  FTransport.SetPanelTemplate('<div id="hc-body"></div><form id="hc-form">' +
+    '<textarea id="hc-input" name="message"></textarea><button id="hc-send"></button></form>');
+  try
+    LText := Post(HELPCHAT_API_COMMAND, 'name=check&host=1').ContentAsString(TEncoding.UTF8);
+    Assert.Contains(LText, 'Panel template');
+    Assert.Contains(LText, 'no version line');
+    Assert.Contains(LText, 'hc-chats-btn');
+  finally
+    FTransport.SetPanelTemplate('');
+  end;
+  LText := Post(HELPCHAT_API_COMMAND, 'name=check&host=1').ContentAsString(TEncoding.UTF8);
+  Assert.DoesNotContain(LText, 'Panel template', 'the built-in layout: nothing to say');
 end;
 
 procedure TServerTests.Stop_Start_Again;

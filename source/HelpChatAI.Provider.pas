@@ -1063,7 +1063,7 @@ begin
 end;
 
 /// <summary>llDetail: the pages a search found for the prompt; llDebug: the
-/// query, the hint and the score of each.</summary>
+/// query, the hint and the rank and score of each.</summary>
 procedure LogPagesFound(const ASettings: THelpChatSettings; const AQuery, AHint: string;
   const AMax: Integer; const APages: TArray<THelpChatDocPage>);
 var
@@ -1080,7 +1080,8 @@ begin
       LScores := LScores + ', ';
     end;
     LTitles := LTitles + APages[I].Title;
-    LScores := LScores + Format('%s (%d)', [APages[I].Title, APages[I].Score]);
+    LScores := LScores + Format('%s (rank %s, score %d)', [APages[I].Title,
+      FormatFloat('0.0', APages[I].Rank, HelpChatInvariantFormat), APages[I].Score]);
   end;
   if Length(APages) = 0 then
     ASettings.Log(llDetail, lsInfo, lcSearch, 'No page of the manual found for the question')

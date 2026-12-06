@@ -93,6 +93,7 @@ uses
   HelpChatAI.Theme,
   HelpChatAI.Commands,
   HelpChatAI.Engine,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Html,
   HelpChatAI.Pdf,
   HelpChatAI.Transport,
@@ -248,6 +249,8 @@ type
     FPdfStyleSheet: TFileName;
     FPanelStyleSheet: TFileName;
     FPanelCss: string;
+    FPanelTemplateFile: TFileName;
+    FPanelTemplate: string;
     FPdfHeaderFile: TFileName;
     FPdfFooterFile: TFileName;
     FOnPdfInfo: THelpChatPdfInfoEvent;
@@ -256,6 +259,7 @@ type
     FOnSearchDocs: THelpChatSearchDocsEvent;
     FOnLogEvent: THelpChatLogEvent;
     FCaption: string;
+    FChatTitle: string;
     FAssistantName: string;
     FProfile: string;
     FEnabledCommands: THelpChatCommands;
@@ -290,6 +294,7 @@ type
     FOnAfterHideHelp: TNotifyEvent;
     FOnOpenLink: THelpChatOpenLinkEvent;
     FOnModelChanged: TNotifyEvent;
+    FOnChatTitleChanged: TNotifyEvent;
     procedure SetActionsEnabled(const Value: Boolean);
     /// <summary>The broker has a request queued. Called on the worker thread
     /// that waits for the action: queues <c>ExecutePending</c> to the main
@@ -485,6 +490,11 @@ type
     /// guard.</summary>
     procedure Ask(const AQuestion: string; const ASend: Boolean);
   private
+    /// <summary>A local engine with a chat history: what the chat methods ask.</summary>
+    function ChatsLocal: Boolean;
+    procedure ChatTitleChanged(const ATitle: string);
+    function GetChatTitle: string;
+    procedure SetChatTitle(const Value: string);
     // What the coordinator of the process asks.
     /// <summary>True when AForm is where this assistant lives: its host form,
     /// its own window, or the form of the container it is embedded in.</summary>
@@ -602,8 +612,38 @@ type
     /// usage - call <c>Actions</c> to run one. Empty with a remote engine:
     /// the answer lives on the server.</summary>
     function ExplainCommand(const ACommand: THelpChatCommand; const AArgs: string = ''): string;
-    /// <summary>Clears the conversation: the ↺ of the panel.</summary>
+    /// <summary>Clears the conversation: the button of the panel. With a
+    /// chat history it starts a new chat, and the one that was stays in the
+    /// history.</summary>
     procedure ClearConversation;
+    /// <summary>The chat history, the most recent first, the open chat
+    /// marked: what the menu of the panel lists. Empty without a history
+    /// (<c>Settings.MaxStoredChats</c> 0, nothing persisted) or with a
+    /// remote engine, whose history the page asks the server for.</summary>
+    function Chats: TArray<THelpChatChatInfo>;
+    /// <summary>Brings the chat AId back into the panel, the open one kept in
+    /// the history: a row of the menu. False when there is no such chat or
+    /// the engine is remote.</summary>
+    function OpenChat(const AId: string): Boolean;
+    /// <summary>Deletes the chat AId and its file: the bin of a row. When it
+    /// is the open one the conversation starts again empty.</summary>
+    function DeleteChat(const AId: string): Boolean;
+    /// <summary>Pins the chat AId - kept whatever <c>MaxStoredChats</c> says,
+    /// and not counted - or unpins it: the pin of a row.</summary>
+    function PinChat(const AId: string; const APinned: Boolean): Boolean;
+    /// <summary>Gives the open chat the name AName, which is also the name of
+    /// its file: <c>/rename</c>.</summary>
+    function RenameChat(const AName: string): Boolean;
+    /// <summary>The title of the open chat: its name, else its first
+    /// question cut to a title; '' for a new chat or without a history.
+    /// It follows the panel - a question, a chat opened, a rename - and
+    /// <c>OnChatTitleChanged</c> says when. Writing it renames the open chat,
+    /// as <c>/rename</c> and a click on the title line do, file included; an
+    /// empty name changes nothing.
+    /// With a remote engine it is the title the page reports, and writing it
+    /// asks the page to rename the chat, so the panel must have been
+    /// loaded.</summary>
+    property ChatTitle: string read GetChatTitle write SetChatTitle;
     /// <summary>The models the panel lets the user switch between
     /// (<c>Settings.Models</c>, or the one implicit model of
     /// <c>Settings.Provider</c>), with the one in use marked. The assistant
@@ -663,6 +703,9 @@ type
     /// <summary>Title of the component's own window: <c>Caption</c>, or the
     /// localized "Help" when it is empty.</summary>
     function ResolvedCaption: string;
+    /// <summary>The caption of the own window: <see cref="ResolvedCaption" />,
+    /// followed by the title of the open chat when it has one.</summary>
+    function OwnFormCaption: string;
     /// <summary>Name the panel writes in its header: <c>AssistantName</c>, or
     /// the localized "Assistant" when it is empty.</summary>
     function ResolvedAssistantName: string;
@@ -872,6 +915,22 @@ type
     /// which is also where code writes CSS of its own. The classes of the
     /// page (<c>hc-chat-*</c>) are what such a file may rely on.</summary>
     property PanelStyleSheet: TFileName read FPanelStyleSheet write FPanelStyleSheet;
+    /// <summary>An HTML file of the application with the layout of the chat:
+    /// what goes inside <c>&lt;body&gt;</c> of its page, in place of the
+    /// built-in one - the buttons, the lines, the conversation and the
+    /// question box arranged otherwise, a logo, a fixed text. The page around
+    /// it (its Content-Security-Policy, the stylesheets, the script) stays
+    /// the library's. Start from the built-in layout, which the component
+    /// editor exports ("Export panel template..."): it must keep the elements
+    /// <c>hc-body</c>, <c>hc-form</c>, <c>hc-input</c> and <c>hc-send</c>,
+    /// and any other <c>hc-*</c> element it leaves out is a feature the panel
+    /// does not offer. Empty = the built-in layout; a relative path resolves
+    /// against the executable, and a named file that is not there, or that
+    /// lacks one of those four, stops the activation. Read once, when the
+    /// component activates; with a remote engine it is sent to the server.
+    /// <c>/check</c> warns when it follows an older version of the
+    /// layout.</summary>
+    property PanelTemplateFile: TFileName read FPanelTemplateFile write FPanelTemplateFile;
     /// <summary>The stylesheet a saved PDF is laid out with. Empty = the one
     /// built into the library; a relative path resolves against the
     /// executable.</summary>
@@ -985,6 +1044,12 @@ type
     /// thread. <c>RunSettings.ActiveModelName</c> is the new one: the place to
     /// check that it has what it needs - a key - and to ask for it.</summary>
     property OnModelChanged: TNotifyEvent read FOnModelChanged write FOnModelChanged;
+    /// <summary>The title of the open chat changed: the first question of a
+    /// new chat, a chat brought back from the history, a new chat, a rename -
+    /// by the user or by code. On the main thread; <c>ChatTitle</c> is the new
+    /// one ('' for a new chat).</summary>
+    property OnChatTitleChanged: TNotifyEvent read FOnChatTitleChanged
+      write FOnChatTitleChanged;
     /// <summary>A link of the panel is leaving it (web site, mail, a page that
     /// is not in DocFolder): set AHandled to open it yourself, else it opens
     /// in the system browser.</summary>
@@ -1672,6 +1737,7 @@ begin
   RegistryKey := LSource.RegistryKey;
   StateStorage := LSource.StateStorage;
   PanelStyleSheet := LSource.PanelStyleSheet;
+  PanelTemplateFile := LSource.PanelTemplateFile;
   PdfStyleSheet := LSource.PdfStyleSheet;
   PdfHeaderFile := LSource.PdfHeaderFile;
   PdfFooterFile := LSource.PdfFooterFile;
@@ -1817,6 +1883,7 @@ begin
       end;
     end;
     FPanelCss := THelpChatPanel.PanelCss(FPanelStyleSheet);
+    FPanelTemplate := THelpChatPanel.PanelTemplate(FPanelTemplateFile);
     // The engine of the profile: shared with the other assistants that name
     // it, created by the first. What this one may do goes with its questions.
     FEngine := THelpChatEngines.Acquire(Self, FSettings);
@@ -2682,7 +2749,7 @@ begin
     Exit;
   FOwnForm := TFmxHelpChatAIForm.CreateNew(Self);
   FOwnForm.FreeNotification(Self);
-  FOwnForm.Caption := ResolvedCaption;
+  FOwnForm.Caption := OwnFormCaption;
   FOwnForm.OnClosedByUser := OwnFormClosedByUser;
 end;
 
@@ -3082,6 +3149,20 @@ begin
     end);
 end;
 
+procedure TFmxHelpChatAI.ChatTitleChanged(const ATitle: string);
+begin
+  // The page says which chat is open (and code that changed it, at once):
+  // its own window carries the title, a container of the application does
+  // not (its form is not ours to name).
+  if ATitle.Trim = FChatTitle then
+    Exit;
+  FChatTitle := ATitle.Trim;
+  if Assigned(FOwnForm) then
+    FOwnForm.Caption := OwnFormCaption;
+  if FActive and Assigned(FOnChatTitleChanged) then
+    FOnChatTitleChanged(Self);
+end;
+
 procedure TFmxHelpChatAI.UiCommand(const ACommand: string);
 begin
   // What the page asked through the server (its ✕ button or Esc), or what
@@ -3093,7 +3174,9 @@ begin
   else if ACommand = HELPCHAT_UI_MODEL then
     ModelChanged
   else if ACommand = HELPCHAT_UI_RELOAD then
-    ReloadPanel;
+    ReloadPanel
+  else if ACommand.StartsWith(HELPCHAT_UI_CHAT + HELPCHAT_UI_ARG_SEPARATOR) then
+    ChatTitleChanged(ACommand.Substring(Length(HELPCHAT_UI_CHAT + HELPCHAT_UI_ARG_SEPARATOR)));
 end;
 
 procedure TFmxHelpChatAI.ViewPageReady(Sender: TObject);
@@ -3132,6 +3215,13 @@ begin
     Result := HelpChatMsg(hcmUiHelp, ActiveLanguage);
 end;
 
+function TFmxHelpChatAI.OwnFormCaption: string;
+begin
+  Result := ResolvedCaption;
+  if FChatTitle <> '' then
+    Result := Result + ' - ' + FChatTitle;
+end;
+
 function TFmxHelpChatAI.ResolvedAssistantName: string;
 begin
   // The same rule the page applies, so the two cannot disagree.
@@ -3158,7 +3248,7 @@ begin
   if csDesigning in ComponentState then
     Exit;
   if Assigned(FOwnForm) then
-    FOwnForm.Caption := ResolvedCaption;
+    FOwnForm.Caption := OwnFormCaption;
   if not Assigned(FTransport) then
     Exit;
   LName := ResolvedAssistantName;
@@ -3167,6 +3257,7 @@ begin
   // an empty one in the language it is rendered in, which the user may change
   // from the panel itself.
   FTransport.SetAssistant(ConfiguredAssistantName, LIcon);   // the next page load is rendered with them
+  FTransport.SetPanelTemplate(FPanelTemplate);
   FTransport.SetEnabledCommands(FEnabledCommands);
   if Assigned(FView) and FView.PageReady then
     FView.RunScript('window.hcSetAssistant && window.hcSetAssistant(' +
@@ -3179,7 +3270,7 @@ begin
     Exit;
   FCaption := Value;
   if Assigned(FOwnForm) then
-    FOwnForm.Caption := ResolvedCaption;
+    FOwnForm.Caption := OwnFormCaption;
 end;
 
 procedure TFmxHelpChatAI.SetEnabledCommands(const Value: THelpChatCommands);
@@ -3448,9 +3539,94 @@ begin
     ExecuteCommand(hccClear)       // the page redraws itself with the greeting
   else if Assigned(FEngine) and FEngine.Active then
   begin
-    FEngine.Clear;
+    // A new chat: with a history the conversation stays in it.
+    FEngine.NewChat;
     if Assigned(FView) then
       FView.RunScript('window.hcRefresh && window.hcRefresh();');
+    ChatTitleChanged(GetChatTitle);
+  end;
+end;
+
+function TFmxHelpChatAI.ChatsLocal: Boolean;
+begin
+  Result := Assigned(FEngine) and FEngine.Active and not FSettings.Remote.IsConfigured and
+    FEngine.ChatsAvailable;
+end;
+
+function TFmxHelpChatAI.Chats: TArray<THelpChatChatInfo>;
+begin
+  if ChatsLocal then
+    Result := FEngine.ChatList
+  else
+    Result := nil;
+end;
+
+function TFmxHelpChatAI.OpenChat(const AId: string): Boolean;
+begin
+  Result := ChatsLocal and FEngine.OpenChat(AId);
+  // The page loads the conversation again, and with it the title.
+  if Result and Assigned(FView) then
+    FView.RunScript('window.hcRefresh && window.hcRefresh();');
+  if Result then
+    ChatTitleChanged(GetChatTitle);
+end;
+
+function TFmxHelpChatAI.DeleteChat(const AId: string): Boolean;
+begin
+  Result := ChatsLocal and FEngine.DeleteChat(AId);
+  if Result and Assigned(FView) then
+    FView.RunScript('window.hcRefresh && window.hcRefresh();');
+  if Result then
+    ChatTitleChanged(GetChatTitle);
+end;
+
+function TFmxHelpChatAI.PinChat(const AId: string; const APinned: Boolean): Boolean;
+begin
+  Result := ChatsLocal and FEngine.PinChat(AId, APinned);
+  if Result and Assigned(FView) then
+    FView.RunScript('window.hcRefreshChats && window.hcRefreshChats();');
+end;
+
+function TFmxHelpChatAI.RenameChat(const AName: string): Boolean;
+begin
+  Result := ChatsLocal and FEngine.RenameChat(AName);
+  if Result and Assigned(FView) then
+    FView.RunScript('window.hcRefreshChats && window.hcRefreshChats();');
+  if Result then
+    ChatTitleChanged(GetChatTitle);
+end;
+
+function TFmxHelpChatAI.GetChatTitle: string;
+begin
+  if ChatsLocal then
+    Result := FEngine.ChatTitle
+  else if FActive and FSettings.Remote.IsConfigured then
+    // The history is the server's: the page reports the title.
+    Result := FChatTitle
+  else
+    Result := '';
+end;
+
+procedure TFmxHelpChatAI.SetChatTitle(const Value: string);
+var
+  LJson: TJSONString;
+begin
+  if Value.Trim = '' then
+    Exit;
+  if ChatsLocal then
+    RenameChat(Value)
+  else if FActive and FSettings.Remote.IsConfigured and Assigned(FView) and
+    FView.PageReady then
+  begin
+    // The page asks the server, and reports the new title as it does
+    // after a click on the title line.
+    LJson := TJSONString.Create(Value.Trim);
+    try
+      FView.RunScript(Format('window.hcRenameChat && window.hcRenameChat(%s);',
+        [LJson.ToJSON]));
+    finally
+      LJson.Free;
+    end;
   end;
 end;
 

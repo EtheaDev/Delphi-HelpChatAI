@@ -193,11 +193,25 @@ procedure HelpChatUsePreviewConversation(const ASettings: THelpChatSettings;
 /// returned as they are.</summary>
 function HelpChatFileInFolder(const AFileName, ABaseFolder: string): string;
 
+/// <summary>What deserves saying about a layout of the panel that is in use
+/// (<c>PanelTemplateFile</c>): that it is one, then the warnings of
+/// <c>THelpChatPanel.TemplateIssues</c> - no version line, another version,
+/// the elements an older one lacks. Nothing for '' (the built-in
+/// layout).</summary>
+function HelpChatCheckPanelTemplateText(const ATemplate: string): THelpChatIssues;
+
+/// <summary>The same for the file a component names, as the design-time check
+/// reads it (a relative name resolved by the caller, see
+/// <see cref="HelpChatFileInFolder" />): a file that is not there, or one the
+/// panel could not work with, is an error.</summary>
+function HelpChatCheckPanelTemplate(const ATemplateFile: string): THelpChatIssues;
+
 implementation
 
 uses
   System.IOUtils,
   System.Classes,
+  HelpChatAI.Panel,
   System.JSON,
   System.Hash,
   HelpChatAI.Types,
@@ -744,6 +758,40 @@ begin
     Result.Free;
     raise;
   end;
+end;
+
+function HelpChatCheckPanelTemplateText(const ATemplate: string): THelpChatIssues;
+var
+  LIssue: string;
+begin
+  Result := [];
+  if Trim(ATemplate) = '' then
+    Exit;
+  Result := Result + [THelpChatIssue.Create(hikInfo, 'Panel template',
+    'The panel is drawn with the layout of the application (PanelTemplateFile).')];
+  for LIssue in THelpChatPanel.TemplateIssues(ATemplate) do
+    Result := Result + [THelpChatIssue.Create(hikWarning, 'Panel template',
+      'The layout of PanelTemplateFile: ' + LIssue + '.')];
+end;
+
+function HelpChatCheckPanelTemplate(const ATemplateFile: string): THelpChatIssues;
+var
+  LTemplate: string;
+begin
+  Result := [];
+  if Trim(ATemplateFile) = '' then
+    Exit;
+  try
+    LTemplate := THelpChatPanel.PanelTemplate(ATemplateFile);
+  except
+    on E: Exception do
+    begin
+      Result := Result + [THelpChatIssue.Create(hikError, 'Panel template', E.Message)];
+      Exit;
+    end;
+  end;
+  Result := Result + [THelpChatIssue.Create(hikInfo, 'Panel template', ATemplateFile)];
+  Result := Result + HelpChatCheckPanelTemplateText(LTemplate);
 end;
 
 end.

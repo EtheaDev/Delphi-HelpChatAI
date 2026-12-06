@@ -195,8 +195,8 @@ function FindRepoRoot: string;
 ///  the hint ("translated": {translator: {ranking, rankingNoHint}}).
 ///  ARanking is the <c>Ranking</c> of the index: empty = its default,
 ///  "none" = the ranking of 2.2, else the names of a configuration file
-///  (phrase, exactMatch, distinctTitles, normalizeHint, pinHintPage) joined
-///  by commas.
+///  (phrase, exactMatch, distinctTitles, normalizeHint, pinHintPage,
+///  capKeywords) joined by commas.
 /// </summary>
 procedure RunRetrieval(const AIndexFile, AQuestionsFile, AOutFile: string;
   const ARanking: string = '');

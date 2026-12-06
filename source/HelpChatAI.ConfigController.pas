@@ -350,10 +350,13 @@ type
     ///  the project. A style sheet that cannot be read is left out and
     ///  <c>AStyleSheetError</c> says why: the preview must not fail where the
     ///  application would refuse to start, it must say so.</para>
+    ///  <para><c>ATemplateFile</c> is its <c>PanelTemplateFile</c>, resolved
+    ///  the same way: a layout that cannot be used is left out too, and
+    ///  <c>AStyleSheetError</c> says so as well.</para>
     /// </summary>
     function AppearancePreview(const ADark: Boolean; const AIconDataUri,
       AStyleSheetFile: string; const ACommands: THelpChatCommands;
-      out AStyleSheetError: string): string;
+      out AStyleSheetError: string; const ATemplateFile: string = ''): string;
     /// <summary>What the file being edited says at APath, at its root or in
     /// the profile: False when the key is not there (which is not the same as
     /// an empty value). A secret comes back in clear: the caller masks
@@ -473,6 +476,7 @@ uses
   HelpChatAI.Theme,
   HelpChatAI.Messages,
   HelpChatAI.Provider,
+  HelpChatAI.Icons,
   HelpChatAI.Skills,
   HelpChatAI.DocIndex
   {$IFDEF MSWINDOWS}
@@ -490,7 +494,8 @@ const
     'A word unchanged in a title beats its stem: loading before loaded',
     'Pages of different titles first, repeated titles only after',
     'The words of the screen count once, and a long breadcrumb shares the weight of two',
-    'The page whose title is the screen is always the first one the model gets');
+    'The page whose title is the screen is always the first one the model gets',
+    'A word repeated in the keywords of a page (menu paths) counts at most three times');
 
 /// <summary>Completes an entry of kind cvkSet: the names the file being
 /// edited or the settings in force name and nobody registered here are added
@@ -571,13 +576,15 @@ type
   end;
 
 const
-  CATALOGUE_ITEMS: array[0..87] of TCatalogueItem = (
+  CATALOGUE_ITEMS: array[0..89] of TCatalogueItem = (
     (Path: 'AssistantName'; Caption: 'Name of the assistant'; Kind: cvkText;
       Pages: [ccpAppearance, ccpPrompt]; Hint: 'What the panel calls it and how the prompt opens; prevails over the property of the component'),
-    (Path: 'Greeting'; Caption: 'Greeting'; Kind: cvkText;
-      Pages: [ccpAppearance]; Hint: 'The first bubble; empty = the localized one'),
+    (Path: 'Greeting'; Caption: 'Greeting'; Kind: cvkMemo;
+      Pages: [ccpAppearance]; Hint: 'The first bubble, line breaks kept; empty = the localized one'),
     (Path: 'ShowContext'; Caption: 'Screen context line'; Kind: cvkChoice;
       Pages: [ccpAppearance]; Hint: 'hide, top or bottom: the screen context the next question carries, shown in the panel'),
+    (Path: 'ShowChatTitle'; Caption: 'Chat title line'; Kind: cvkChoice;
+      Pages: [ccpAppearance]; Hint: 'hide, top or bottom: the title of the open chat (its first question, or the name given with /rename)'),
     (Path: 'Expertise'; Caption: 'Field of expertise'; Kind: cvkMemo;
       Pages: [ccpPrompt]; Hint: 'What it knows beyond the manual ("general accounting"): opens the system prompt'),
     (Path: 'Instructions'; Caption: 'Instructions'; Kind: cvkMemo;
@@ -634,6 +641,8 @@ const
       Pages: [ccpSettings]; Hint: 'The most recent ones of the conversation; 0 = all'),
     (Path: 'MaxStoredMessages'; Caption: 'Messages kept'; Kind: cvkNumber;
       Pages: [ccpSettings]; Hint: 'Older ones are pruned; 0 = unlimited'),
+    (Path: 'MaxStoredChats'; Caption: 'Chats kept in the history'; Kind: cvkNumber;
+      Pages: [ccpSettings]; Hint: 'The older ones are deleted, the pinned ones are not counted; 0 = no history, -1 = all'),
     (Path: 'PoolSize'; Caption: 'Replies at the same time'; Kind: cvkNumber;
       Pages: [ccpSettings]; Hint: 'Worker threads producing replies, 1 or more'),
     (Path: 'LogLevel'; Caption: 'Log level'; Kind: cvkChoice;
@@ -1644,7 +1653,7 @@ begin
         Result := ['responses', 'chat']
       else if SameText(APath, 'LogLevel') then
         Result := ['none', 'info', 'detail', 'debug']
-      else if SameText(APath, 'ShowContext') then
+      else if SameText(APath, 'ShowContext') or SameText(APath, 'ShowChatTitle') then
         Result := ['hide', 'top', 'bottom'];
     cvkSet:
       if SameText(APath, 'Skills') then
@@ -2045,7 +2054,7 @@ end;
 
 function THelpChatConfigController.AppearancePreview(const ADark: Boolean;
   const AIconDataUri, AStyleSheetFile: string; const ACommands: THelpChatCommands;
-  out AStyleSheetError: string): string;
+  out AStyleSheetError: string; const ATemplateFile: string): string;
 var
   LSettings: THelpChatSettings;
   LOptions: THelpChatPanelOptions;
@@ -2053,6 +2062,10 @@ var
   LFile, LBody: string;
   LAnswer: THelpChatMessage;
   LContext: THelpChatContext;
+  LModels: TArray<THelpChatModelInfo>;
+  LModel: THelpChatModelInfo;
+  LLanguageSvg, LLanguageTip, LModelSvg, LModelTip, LIcon: string;
+  I: Integer;
 begin
   AStyleSheetError := '';
   try
@@ -2085,6 +2098,22 @@ begin
           AStyleSheetError := E.Message;
       end;
     end;
+    LFile := Trim(ATemplateFile);
+    if LFile <> '' then
+    begin
+      if TPath.IsRelativePath(LFile) and (FExeFile <> '') then
+        LFile := TPath.GetFullPath(TPath.Combine(TPath.GetDirectoryName(FExeFile), LFile));
+      try
+        LOptions.BodyTemplate := THelpChatPanel.PanelTemplate(LFile);
+      except
+        on E: Exception do
+        begin
+          if AStyleSheetError <> '' then
+            AStyleSheetError := AStyleSheetError + sLineBreak;
+          AStyleSheetError := AStyleSheetError + E.Message;
+        end;
+      end;
+    end;
     // What a conversation shows: the greeting, a question, a short answer
     // with the formatting a model uses, and the answer of a command.
     LBody := HelpChatRenderGreeting(LSettings.ResolveGreeting);
@@ -2109,6 +2138,39 @@ begin
     LContext.FocusedControl := 'NameEdit';
     LContext.HelpKeyword := 'Customers';
     Result := THelpChatPanel.WithContextLine(Result, LSettings.ShowContext, LContext);
+    // The line of ShowChatTitle, with the title the sample question gives a chat.
+    Result := THelpChatPanel.WithChatTitleLine(Result, LSettings.ShowChatTitle,
+      'How do I add a new customer?');
+    // The buttons the page fills from its server at run time: the flag when
+    // there is a language to switch to, the icon of the model in use, the
+    // history when the settings keep one.
+    LLanguageSvg := '';
+    LLanguageTip := '';
+    if Length(HelpChatLanguageList(LSettings.Languages)) > 1 then
+    begin
+      LLanguageSvg := HelpChatFlagSvg(HelpChatLanguageCode(LLang));
+      LLanguageTip := HelpChatLanguageNativeName(LLang);
+    end;
+    LModelSvg := '';
+    LModelTip := '';
+    LModels := LSettings.ResolveModels;
+    if Length(LModels) > 0 then
+    begin
+      LModel := LModels[0];
+      for I := 0 to High(LModels) do
+        if LModels[I].Active then
+          LModel := LModels[I];
+      // As THelpChatEngine.Models: an icon the configuration names must exist.
+      LIcon := LModel.Icon;
+      if not HelpChatProviderIconExists(LIcon) then
+        LIcon := HelpChatProviderIconFor(LModel.Model, LModel.BaseUrl, LModel.Provider);
+      LModelSvg := HelpChatProviderIconSvg(LIcon);
+      LModelTip := LModel.Name;
+      if LModel.Model <> '' then
+        LModelTip := LModelTip + ' ' + #$00B7 + ' ' + LModel.Model;
+    end;
+    Result := THelpChatPanel.WithHeaderButtons(Result, LLanguageSvg, LLanguageTip,
+      LModelSvg, LModelTip, LSettings.PersistConversation and (LSettings.MaxStoredChats <> 0));
   finally
     LSettings.Free;
   end;

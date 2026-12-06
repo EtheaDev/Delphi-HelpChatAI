@@ -50,6 +50,8 @@ type
     FConfigFile: string;
     FForms: TList;
     FShownNode: string;
+    FTitleChanges: Integer;
+    procedure TitleChanged(Sender: TObject);
     /// <summary>OnGetContext of a host whose tree shows FShownNode.</summary>
     procedure TreeContext(Sender: TObject; var AContext: THelpChatContext);
     function NewForm(const AName: string): TForm;
@@ -92,6 +94,8 @@ type
     procedure Actions_OfAnAssistantThatWentAway_AnswerAtOnce;
     [Test]
     procedure RefreshContext_TellsTheEngineWithoutOpeningThePanel;
+    [Test]
+    procedure ChatTitle_IsReadAndWrittenOnTheComponent;
   end;
 
 implementation
@@ -105,6 +109,8 @@ uses
   HelpChatAI.Engine,
   HelpChatAI.Actions,
   HelpChatAI.Messages,
+  HelpChatAI.Store,
+  HelpChatAI.Tests.Helpers,
   Vcl.HelpChatAI.Voice;
 
 { TCoordinatorTests }
@@ -136,6 +142,61 @@ begin
   finally
     LFirst.Free;
     LSecond.Free;
+  end;
+end;
+
+procedure TCoordinatorTests.TitleChanged(Sender: TObject);
+begin
+  Inc(FTitleChanges);
+end;
+
+procedure TCoordinatorTests.ChatTitle_IsReadAndWrittenOnTheComponent;
+var
+  LFolder, LMessageId: string;
+  LChat: TVclHelpChatAI;
+begin
+  LFolder := TPath.Combine(TPath.GetTempPath, 'helpchat-title-' +
+    TGUID.NewGuid.ToString.Trim(['{', '}']));
+  TDirectory.CreateDirectory(LFolder);
+  try
+    TFile.WriteAllText(FConfigFile, Format('{"Provider": "stub", "Languages": ["en"], ' +
+      '"PersistConversation": true, "ConversationFile": "%s"}',
+      [TPath.Combine(LFolder, 'conversation.json').Replace('\', '\\')]), TEncoding.UTF8);
+    LChat := NewAssistant(NewForm('TitleForm'));
+    LChat.OnChatTitleChanged := TitleChanged;
+    FTitleChanges := 0;
+    LChat.Active := True;
+    Assert.AreEqual('', LChat.ChatTitle, 'a new chat has no title');
+
+    LMessageId := LChat.Engine.Send('How do I export the leads?').AssistantMessage.Id;
+    Assert.IsTrue(WaitFor(
+      function: Boolean
+      var
+        LMessage: THelpChatMessage;
+      begin
+        Result := LChat.Engine.TryGetMessage(LMessageId, LMessage) and not LMessage.Pending;
+      end), 'answered');
+    Assert.AreEqual('How do I export the leads?', LChat.ChatTitle, 'its first question');
+
+    // Written by code: the chat and its file are renamed, and the
+    // application hears of it.
+    LChat.ChatTitle := 'Exports';
+    Assert.AreEqual('Exports', LChat.ChatTitle);
+    Assert.AreEqual(1, FTitleChanges);
+    Assert.IsTrue(TFile.Exists(TPath.Combine(LChat.RunSettings.ResolveChatFolder, 'Exports.json')));
+    LChat.ChatTitle := 'Exports';
+    Assert.AreEqual(1, FTitleChanges, 'the same name is no change');
+
+    // A new chat has no title again; the old one stays in the history.
+    LChat.ClearConversation;
+    Assert.AreEqual('', LChat.ChatTitle);
+    Assert.AreEqual(2, FTitleChanges);
+    Assert.AreEqual(1, Length(LChat.Chats));
+  finally
+    LChat := nil;
+    TObject(FForms.Last).Free;
+    FForms.Delete(FForms.Count - 1);
+    TDirectory.Delete(LFolder, True);
   end;
 end;
 

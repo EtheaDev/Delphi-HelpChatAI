@@ -63,6 +63,13 @@ const
   /// picked in the panel (next to the conversation file and named after the
   /// profile like it, never in a configuration file).</summary>
   HELPCHAT_DEF_STATE_FILENAME = 'helpchatai-state.json';
+  /// <summary>The chats of the history kept besides the pinned ones
+  /// (<c>MaxStoredChats</c>): 0 = no history, -1 = all of them.</summary>
+  HELPCHAT_DEF_MAX_STORED_CHATS = 10;
+  /// <summary>The folder of the chat history, next to the conversation file
+  /// and named after the profile like it: one file per chat, named after it,
+  /// and the index of them.</summary>
+  HELPCHAT_DEF_CHATS_FOLDER = 'helpchatai-chats';
   HELPCHAT_DEF_DOCINDEX_FILENAME = 'help-index.json';
   /// <summary>Name of the JSON configuration file, looked up next to the
   /// executable (application defaults) and in the per-user data folder (user
@@ -823,6 +830,8 @@ type
     FSearchRanking: THelpChatSearchRankings;
     FLogLevel: THelpChatLogLevel;
     FShowContext: THelpChatContextPosition;
+    FShowChatTitle: THelpChatContextPosition;
+    FMaxStoredChats: Integer;
     FOnLog: THelpChatLogEvent;
     FLogSender: TObject;
     FLogKey: string;
@@ -1028,6 +1037,10 @@ type
     /// <summary>The file of the choices the user made in the panel (model,
     /// language), next to the conversation and named after the profile.</summary>
     function ResolveStateFile: string;
+    /// <summary>The folder of the chat history: <c>helpchatai-chats</c> next
+    /// to the conversation file, with the profile in its name
+    /// (<c>helpchatai-chats-Orders</c>) like every file of an assistant.</summary>
+    function ResolveChatFolder: string;
     /// <summary>AFileName with the profile before its extension
     /// (helpchatai-ui.json -> helpchatai-ui-Orders.json); unchanged for the
     /// default assistant. Every file an assistant writes for itself is named
@@ -1243,6 +1256,14 @@ type
     property HistoryMaxMessages: Integer read FHistoryMaxMessages write FHistoryMaxMessages default HELPCHAT_DEF_HISTMAXMSG;
     /// <summary>Messages kept in the conversation; older completed ones are pruned (0 = unlimited).</summary>
     property MaxStoredMessages: Integer read FMaxStoredMessages write FMaxStoredMessages default HELPCHAT_DEF_STOREDMAXMSG;
+    /// <summary>The chats the history keeps, the pinned ones not counted:
+    /// when a new one exceeds it, the oldest that is neither pinned nor open
+    /// is deleted. 0 = no history (one conversation, cleared by the button,
+    /// as before 2.6), -1 = every chat. Needs <c>PersistConversation</c>.
+    /// Each chat is a file of <c>ResolveChatFolder</c> named after its title
+    /// (the first question, or what <c>/rename</c> gave it).</summary>
+    property MaxStoredChats: Integer read FMaxStoredChats write FMaxStoredChats
+      default HELPCHAT_DEF_MAX_STORED_CHATS;
     /// <summary>First assistant bubble. Empty = localized default.</summary>
     property Greeting: string read FGreeting write FGreeting;
     /// <summary>Language of the chat: the strings of the panel and the
@@ -1271,7 +1292,8 @@ type
     /// <summary>What the search of the documentation adds to the counting
     /// of the words (issue #10): phrases and titles written whole, exact
     /// words over their stems, distinct titles first, a long screen hint
-    /// that cannot drown the question, the page of the screen first. See
+    /// that cannot drown the question, the page of the screen first, keywords
+    /// that repeat a word counted a few times only. See
     /// <see cref="THelpChatSearchRanking" />. Every member but
     /// <c>hsrPinHintPage</c> by default; the empty set is the ranking of 2.2. In JSON an array of names
     /// (<c>"SearchRanking": ["phrase", "exactMatch"]</c>), which replaces
@@ -1293,6 +1315,14 @@ type
     /// the user is; in JSON "hide", "top", "bottom", so a configuration file
     /// can turn it on without building the application again.</summary>
     property ShowContext: THelpChatContextPosition read FShowContext write FShowContext
+      default cpHide;
+    /// <summary>Where the panel shows the title of the chat - the first
+    /// question, or the name <c>/rename</c> gave it: on a line under the
+    /// header (<c>cpShowTop</c>), above the question box
+    /// (<c>cpShowBottom</c>), or not at all (<c>cpHide</c>, the default). Only
+    /// with a chat history (<c>MaxStoredChats</c>). In JSON "hide", "top",
+    /// "bottom".</summary>
+    property ShowChatTitle: THelpChatContextPosition read FShowChatTitle write FShowChatTitle
       default cpHide;
     /// <summary>JSON documentation index for docsearch and Claude grounding.</summary>
     property DocIndexFile: string read FDocIndexFile write FDocIndexFile;
@@ -2361,6 +2391,7 @@ begin
   FMessageMaxLength := HELPCHAT_DEF_MSGMAXLEN;
   FHistoryMaxMessages := HELPCHAT_DEF_HISTMAXMSG;
   FMaxStoredMessages := HELPCHAT_DEF_STOREDMAXMSG;
+  FMaxStoredChats := HELPCHAT_DEF_MAX_STORED_CHATS;
   FLanguage := hclAuto;
   FLanguages := HELPCHAT_ALL_LANGUAGES;
   FDocLanguage := hclAuto;
@@ -2841,6 +2872,8 @@ begin
       FSearchRanking := LSource.FSearchRanking;
       FLogLevel := LSource.FLogLevel;
       FShowContext := LSource.FShowContext;
+      FShowChatTitle := LSource.FShowChatTitle;
+      FMaxStoredChats := LSource.FMaxStoredChats;
       FOnLog := LSource.FOnLog;
       FLogSender := LSource.FLogSender;
       FLogKey := LSource.FLogKey;
@@ -3074,6 +3107,12 @@ begin
     TPath.GetDirectoryName(ResolveConversationFile), HELPCHAT_DEF_STATE_FILENAME));
 end;
 
+function THelpChatSettings.ResolveChatFolder: string;
+begin
+  Result := TPath.Combine(TPath.GetDirectoryName(ResolveConversationFile),
+    HELPCHAT_DEF_CHATS_FOLDER + ProfileFileSuffix);
+end;
+
 function THelpChatSettings.ResolveSystemPrompt: string;
 var
   LExpertise, LRules: string;
@@ -3170,6 +3209,9 @@ begin
   FLogLevel := HelpChatConfigToLogLevel(JsonStr(AObject, 'LogLevel', ''), FLogLevel);
   FShowContext := HelpChatConfigToContextPosition(JsonStr(AObject, 'ShowContext', ''),
     FShowContext);
+  FShowChatTitle := HelpChatConfigToContextPosition(JsonStr(AObject, 'ShowChatTitle', ''),
+    FShowChatTitle);
+  FMaxStoredChats := JsonInt(AObject, 'MaxStoredChats', FMaxStoredChats);
   FLanguageRule := JsonStr(AObject, 'LanguageRule', FLanguageRule);
   FDocLanguageRule := JsonStr(AObject, 'DocLanguageRule', FDocLanguageRule);
   FExpertiseIntro := JsonStr(AObject, 'ExpertiseIntro', FExpertiseIntro);
@@ -3256,6 +3298,7 @@ begin
     LRoot.AddPair('SearchRanking', LRanking);
     LRoot.AddPair('LogLevel', HelpChatLogLevelToConfig(FLogLevel));
     LRoot.AddPair('ShowContext', HelpChatContextPositionToConfig(FShowContext));
+    LRoot.AddPair('ShowChatTitle', HelpChatContextPositionToConfig(FShowChatTitle));
     LRoot.AddPair('Greeting', FGreeting);
     LRoot.AddPair('DocIndexFile', FDocIndexFile);
     LRoot.AddPair('DocAreas', FDocAreas);
@@ -3267,6 +3310,7 @@ begin
     LRoot.AddPair('MessageMaxLength', TJSONNumber.Create(FMessageMaxLength));
     LRoot.AddPair('HistoryMaxMessages', TJSONNumber.Create(FHistoryMaxMessages));
     LRoot.AddPair('MaxStoredMessages', TJSONNumber.Create(FMaxStoredMessages));
+    LRoot.AddPair('MaxStoredChats', TJSONNumber.Create(FMaxStoredChats));
     LRoot.AddPair('PersistConversation', TJSONBool.Create(FPersistConversation));
     LRoot.AddPair('ConversationFile', FConversationFile);
     LRoot.AddPair('ConversationMaxAgeDays', TJSONNumber.Create(FConversationMaxAgeDays));

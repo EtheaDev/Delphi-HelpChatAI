@@ -148,7 +148,7 @@ help system, so the <code>HelpKeyword</code> you already wrote keeps working.</p
 <p><img src="./Images/CRM_Demo_HelpChatAI.gif" alt="HelpChatAI in the CRM demo" /></p>
 <p><em>The CRM demo with HelpChatAI: the assistant answers from the manual of the application, knows the screen the user is on, and fills a form through its actions.</em></p>
 <h2 id="documentation">Documentation</h2>
-<p>The <a href="https://ethea.it/docs/helpchatai/">Project Site</a> has <strong>thirty-seven pages of documentation</strong>,
+<p>The <a href="https://ethea.it/docs/helpchatai/">Project Site</a> has <strong>forty pages of documentation</strong>,
 from an empty form to a working chat in the <a href="https://ethea.it/docs/helpchatai/Quick-Start">Quick Start</a>
 to a step-by-step <a href="https://ethea.it/docs/helpchatai/In-Depth-Conversation">anatomy of a conversation</a>.
 They cover the VCL and FireMonkey components and their component editor, the providers and the
@@ -172,8 +172,8 @@ runs on the UI thread, and the user can stop it.</li>
 allows, and it calls them on the main thread, asking the user first when they change data.
 Some it already knows, as <strong>skills</strong> you only have to name: <code>Settings.Skills := 'forms, commands, records, pages'</code> lets it read and fill the form the user is on - every field with
 its label, type, rules and hint, data-aware ones included - press its buttons, find a record
-of its lists and show one of its tabs, always asking first and never saving: the user
-reviews and saves.</li>
+of its lists and show one of its tabs - and, in the VCL, run what its menus offer (<code>menus</code>) -
+always asking first and never saving: the user reviews and saves.</li>
 <li>And it can <strong>read a document the user hands it</strong>: a paper clip next to the question box
 takes a PDF, an image or a text file. Together with an action, that is a PDF filling a
 form without anybody retyping it. Off until you turn it on, because an attachment leaves
@@ -333,7 +333,7 @@ files keep the rest. The CRM demos use the registry.</p>
 again), <code>/lang code</code> (the language of the chat), <code>/search words</code> (the pages the answer would be grounded on), <code>/pages</code> and <code>/doc page</code>,
 <code>/context</code> (the screen F1 knows), <code>/actions</code> (what the assistant can do here), <code>/skills</code> (its
 skills, what each does), <code>/check</code> (the
-configuration check), <code>/stats</code>, <code>/clear</code>, <code>/pdf</code>, <code>/copy</code>, <code>/attach</code>, <code>/help</code>. <code>EnabledCommands</code>
+configuration check), <code>/stats</code>, <code>/clear</code> (a new chat), <code>/rename</code> (the open chat), <code>/pdf</code>, <code>/copy</code>, <code>/attach</code>, <code>/help</code>. <code>EnabledCommands</code>
 on the component is the set the panel accepts: all of them by default except <code>/prompt</code>, which
 shows the instructions and excerpts the last question went with, and <code>/run action name=value</code>,
 which runs a registered action by hand (with the usual confirmation). Every answer starts with
@@ -502,6 +502,23 @@ document - the last two of which write a real PDF with the WebView2 runtime of t
 and skip themselves where there is none.</p>
 <pre style="background-color:#FFFFFF;color:#000000;"><code>Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue</code></pre>
 <h2 id="release-notes">Release Notes</h2>
+<p>6 Dec 2026: ver. 2.6.0</p>
+<ul>
+<li>Chat history: the button that cleared the conversation starts a new chat, and a menu of the header lists the chats kept, to open, pin or delete one; <code>MaxStoredChats</code> (10 by default, 0 = one conversation as before), one file per chat next to the conversation file, the conversation of before becoming the first chat</li>
+<li><code>/rename</code> and a click on the new title line (<code>ShowChatTitle</code>: top, bottom or hidden) rename the open chat; the own window of the chat shows its title in the caption</li>
+<li><code>Chats</code>, <code>OpenChat</code>, <code>DeleteChat</code>, <code>PinChat</code>, <code>RenameChat</code>, the property <code>ChatTitle</code> (written, it renames the open chat) and <code>OnChatTitleChanged</code> on both components; <code>ClearConversation</code> starts a new chat</li>
+<li>HelpChatAI server: a history per user, through <code>/api/chats</code> and its siblings (405 where there is none); <code>IHelpChatStorage</code> gets <code>hskChatIndex</code> and <code>hskChat</code></li>
+<li>Panel: the header and the lines shown on top (chat title, screen context) are one upper band with one shadow (<code>.hc-chat-top</code>)</li>
+<li><code>PanelTemplateFile</code> on both components: an HTML layout of the application replacing what the panel puts inside <code>&lt;body&gt;</code>, checked against a contract (four required elements), drawn by the configuration editor and sent to a remote server; <strong>Export panel template…</strong> in the component editor writes the built-in one, <code>/check</code> warns about an older one</li>
+<li>Component editor: the preview of the Appearance page shows the language flag, the icon of the model, the history button and the chat title; <code>Greeting</code> is edited in a memo, the edit panel has the name and the hint over its whole width, the preview has a frame</li>
+<li>New VCL skill <code>menus</code>: <code>list_menu_commands</code> and <code>run_menu_command</code> list and run the menu items and the controls bound to an action that the user can reach now, never a save</li>
+</ul>
+<p>4 Dec 2026: ver. 2.5.1</p>
+<ul>
+<li>Search of the manual: a word repeated in the keywords of a page counts at most three times (<code>capKeywords</code> in <code>Settings.SearchRanking</code>, on by default). A page reached from dozens of menu items repeated a common word in its keywords - 74 times in the manual that showed it - and came before the page whose title and text are about the question, which the model then never received. Measured on that manual (153 pages): the page asked for by its title is the first result 140 times instead of 75, the one asked for by a menu item 1278 times of 1907 instead of 893. An application that wrote <code>SearchRanking</code> itself, in the form or in a configuration file, adds <code>capKeywords</code> to get it; <code>Score</code> is unchanged</li>
+<li><code>THelpChatDocPage.Rank</code>: the value the results of a search were ordered by, next to <code>Score</code>, for an <code>OnSearchDocs</code> handler and for a diagnosis; the debug log of a search writes both</li>
+<li>A title written as a path with › (“Tables › Ports”) has its last segment as its own title, as with “&gt;“: so two such pages with the same last segment are one title for <code>distinctTitles</code>, the whole-title bonus of <code>phrase</code> looks at that segment, and <code>pinHintPage</code> finds the page from a hint that is a path</li>
+</ul>
 <p>3 Dec 2026: ver. 2.5.0</p>
 <ul>
 <li><code>RegistryKey</code> on both components: the configuration read from the registry too, as a tree of keys - <code>HKEY_CURRENT_USER</code> after the application file, <code>HKEY_LOCAL_MACHINE</code> last, winning over everything (one configuration for every user of a Terminal Server); the configuration editor shows and edits both keys</li>

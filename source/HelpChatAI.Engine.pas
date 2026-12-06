@@ -72,6 +72,7 @@ uses
   HelpChatAI.Actions,
   HelpChatAI.Attachments,
   HelpChatAI.Storage,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Runner;
 
 type
@@ -152,6 +153,11 @@ type
     /// <summary>The files of before, for what <c>Settings.Storage</c> does
     /// not take.</summary>
     FFileStorage: IHelpChatStorage;
+    /// <summary>The chat history of this engine's conversations, created by
+    /// <c>Start</c> when there is one (<c>ChatStorage</c>) and kept until the
+    /// destructor: an HTTP thread may be using it while the engine stops.</summary>
+    FChatHistory: THelpChatChatHistory;
+    FChatsOn: Boolean;
     FOnMessageChanged: THelpChatMessageEvent;
     /// <summary>The store changed (on the thread that changed it): persists
     /// the conversation once a message is complete - not at every streamed
@@ -164,6 +170,12 @@ type
     function StorageFor(const AKind: THelpChatStorageKind): IHelpChatStorage;
     /// <summary>Writes the conversation AKey where it is kept. May raise.</summary>
     procedure WriteConversation(const AKey: string);
+    /// <summary>Where the chat history is kept: nil when there is none - no
+    /// persistence, <c>MaxStoredChats</c> 0, or a <c>Settings.Storage</c>
+    /// that takes the conversation and not the chats.</summary>
+    function ChatStorage: IHelpChatStorage;
+    /// <summary>Logs a chat operation that failed; never raises.</summary>
+    procedure ChatFailed(const AWhat: string; const AError: Exception; const AKey: string);
     /// <summary>One value of the state file ("Model", "Language"); empty
     /// when the file is missing or damaged.</summary>
     function LoadState(const AName: string): string;
@@ -302,8 +314,57 @@ type
     /// is not one of its pages. Thread-safe: the HTTP server calls it.</summary>
     function RenderDocPage(const APage: string; out ADoc: THelpChatRenderedDoc): Boolean;
 
+    /// <summary>The chat history of the conversation AKey of this engine:
+    /// <c>History</c> nil when there is none (see <c>MaxStoredChats</c>).</summary>
+    function ChatsOf(const AKey: string): THelpChatChats;
+    /// <summary>True when the conversations of this engine have a chat history.</summary>
+    function ChatsAvailable: Boolean;
+    /// <summary>The chats of AChats, the most recent first, after keeping the
+    /// open one as it is now.</summary>
+    function ChatList(const AChats: THelpChatChats): TArray<THelpChatChatInfo>; overload;
+    /// <summary>The chats of <c>ConversationKey</c>.</summary>
+    function ChatList: TArray<THelpChatChatInfo>; overload;
+    /// <summary>Keeps the conversation of AChats as its open chat (a new chat
+    /// from its first question on). Never raises.</summary>
+    procedure SaveChat(const AChats: THelpChatChats);
+    /// <summary>Leaves the open chat in the history and starts an empty one,
+    /// pending replies cancelled and attachments dropped; without a history
+    /// it is <c>Clear</c>.</summary>
+    procedure NewChat(const AChats: THelpChatChats); overload;
+    /// <summary>A new chat on <c>ConversationKey</c>.</summary>
+    procedure NewChat; overload;
+    /// <summary>Brings the chat AId back into the conversation of AChats, the
+    /// open one kept first. False when the history has no such chat.</summary>
+    function OpenChat(const AChats: THelpChatChats; const AId: string): Boolean; overload;
+    function OpenChat(const AId: string): Boolean; overload;
+    /// <summary>Deletes the chat AId and its file; when it is the open one the
+    /// conversation starts again empty.</summary>
+    function DeleteChat(const AChats: THelpChatChats; const AId: string): Boolean; overload;
+    function DeleteChat(const AId: string): Boolean; overload;
+    /// <summary>Pins the chat AId (kept whatever <c>MaxStoredChats</c> says,
+    /// and not counted) or unpins it.</summary>
+    function PinChat(const AChats: THelpChatChats; const AId: string;
+      const APinned: Boolean): Boolean; overload;
+    function PinChat(const AId: string; const APinned: Boolean): Boolean; overload;
+    /// <summary>Gives the chat AId ('' = the open one) the title AName, which
+    /// is also the name of its file. The open chat may be named before its
+    /// first question.</summary>
+    function RenameChat(const AChats: THelpChatChats; const AId, AName: string): Boolean; overload;
+    function RenameChat(const AName: string): Boolean; overload;
+    /// <summary>The title of the open chat: its name in the history, else its
+    /// first question cut to a title, else '' (a new, empty chat).</summary>
+    function ChatTitle(const AChats: THelpChatChats): string; overload;
+    function ChatTitle: string; overload;
+    /// <summary>Puts the open chat of AChats into the store: the one the index
+    /// says is open, or - the first time, when the history is empty - the
+    /// conversation of before kept in AFormer, which then becomes the first
+    /// chat and is deleted there. A chat older than
+    /// <c>ConversationMaxAgeDays</c> stays in the history and a new one
+    /// starts. Never raises.</summary>
+    procedure RestoreChat(const AChats: THelpChatChats; const AFormer: IHelpChatStorage);
+
     /// <summary>Writes the conversation to <c>Settings.ResolveConversationFile</c>
-    /// when persistence is enabled.</summary>
+    /// when persistence is enabled - with a chat history, to its chat.</summary>
     procedure SaveConversation;
     /// <summary>Reloads the conversation from disk (discarding an expired one).</summary>
     function LoadConversation: Boolean;
@@ -525,19 +586,30 @@ begin
 end;
 
 /// <summary>The files of an engine: one conversation file whatever its key,
-/// and the state file, as the settings resolve them at each call.</summary>
+/// the state file, and the folder of the chat history (its index and one
+/// file per chat, named after it), as the settings resolve them at each
+/// call.</summary>
 function CreateFileStorage(const ASettings: THelpChatSettings): IHelpChatStorage;
 begin
   Result := THelpChatFileStorage.Create(
     function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    var
+      LOwner, LId: string;
     begin
       case AKind of
         hskConversation: Result := ASettings.ResolveConversationFile;
         hskState: Result := ASettings.ResolveStateFile;
+        hskChatIndex: Result := TPath.Combine(ASettings.ResolveChatFolder,
+          HELPCHAT_CHATS_INDEX_NAME + '.json');
+        hskChat:
+          if HelpChatSplitChatKey(AKey, LOwner, LId) and (LId <> '') then
+            Result := TPath.Combine(ASettings.ResolveChatFolder, LId + '.json')
+          else
+            Result := '';
       else
         Result := '';
       end;
-    end, [hskConversation, hskState]);
+    end, [hskConversation, hskState, hskChatIndex, hskChat]);
 end;
 
 { THelpChatEngine }
@@ -569,6 +641,7 @@ destructor THelpChatEngine.Destroy;
 begin
   Stop;
   FreeAndNil(FDocPages);
+  FreeAndNil(FChatHistory);
   FreeAndNil(FAttachments);
   if FOwnsSettings then
     FSettings.Free;
@@ -578,6 +651,7 @@ end;
 procedure THelpChatEngine.Start;
 var
   LIndexFile: string;
+  LChatStorage: IHelpChatStorage;
 begin
   if FActive then
     Exit;
@@ -611,7 +685,17 @@ begin
 
   FStore := THelpChatStore.Create;
   FStore.MaxMessages := FSettings.MaxStoredMessages;
-  if FSettings.PersistConversation then
+  // With a chat history the conversation is its open chat; without, the one
+  // conversation file of before.
+  FreeAndNil(FChatHistory);
+  LChatStorage := ChatStorage;
+  FChatsOn := LChatStorage <> nil;
+  if FChatsOn then
+  begin
+    FChatHistory := THelpChatChatHistory.Create(LChatStorage);
+    RestoreChat(ChatsOf(FConversationKey), StorageFor(hskConversation));
+  end
+  else if FSettings.PersistConversation then
     LoadConversation;
   FStore.OnChange := StoreChanged;
 
@@ -711,7 +795,12 @@ begin
   try
     if FSettings.PersistConversation and Assigned(FStore) then
       if (AMessageId = '') or (FStore.TryGetMessage(AKey, AMessageId, LMessage) and not LMessage.Pending) then
-        WriteConversation(AKey);
+      begin
+        if FChatsOn then
+          SaveChat(ChatsOf(AKey))
+        else
+          WriteConversation(AKey);
+      end;
   except
     on E: Exception do
       FSettings.Log(llInfo, lsWarning, lcConversation, 'Conversation not saved: ' + E.Message);
@@ -885,6 +974,273 @@ procedure THelpChatEngine.WriteConversation(const AKey: string);
 begin
   StorageFor(hskConversation).Write(hskConversation, FSettings.Profile, AKey,
     FStore.ToJSON(AKey));
+end;
+
+function THelpChatEngine.ChatStorage: IHelpChatStorage;
+var
+  LStorage: IHelpChatStorage;
+begin
+  Result := nil;
+  if not FSettings.PersistConversation or (FSettings.MaxStoredChats = 0) then
+    Exit;
+  LStorage := FSettings.Storage;
+  if Assigned(LStorage) and LStorage.Handles(hskChatIndex) and LStorage.Handles(hskChat) then
+    Result := LStorage
+  // A storage that keeps the conversation and not the chats: one
+  // conversation, as before, rather than half of it in the files.
+  else if not (Assigned(LStorage) and LStorage.Handles(hskConversation)) then
+    Result := FFileStorage;
+end;
+
+procedure THelpChatEngine.ChatFailed(const AWhat: string; const AError: Exception;
+  const AKey: string);
+begin
+  try
+    FSettings.Log(llInfo, lsWarning, lcConversation, AWhat + ': ' + AError.Message, AKey);
+  except
+    // The log of a failure must not fail in its turn.
+  end;
+end;
+
+function THelpChatEngine.ChatsOf(const AKey: string): THelpChatChats;
+begin
+  Result := Default(THelpChatChats);
+  Result.Profile := FSettings.Profile;
+  Result.Key := AKey;
+  Result.MaxChats := FSettings.MaxStoredChats;
+  if FChatsOn then
+    Result.History := FChatHistory;
+end;
+
+function THelpChatEngine.ChatsAvailable: Boolean;
+begin
+  Result := FChatsOn and Assigned(FChatHistory);
+end;
+
+procedure THelpChatEngine.SaveChat(const AChats: THelpChatChats);
+begin
+  if not AChats.Available or not Assigned(FStore) then
+    Exit;
+  try
+    AChats.History.Save(AChats.Profile, AChats.Key, FStore.ToJSON(AChats.Key), AChats.MaxChats);
+  except
+    on E: Exception do
+      ChatFailed('Chat not saved', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.ChatList(const AChats: THelpChatChats): TArray<THelpChatChatInfo>;
+begin
+  Result := nil;
+  if not AChats.Available then
+    Exit;
+  SaveChat(AChats);
+  try
+    Result := AChats.History.List(AChats.Profile, AChats.Key);
+  except
+    on E: Exception do
+      ChatFailed('Chat history not read', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.ChatList: TArray<THelpChatChatInfo>;
+begin
+  Result := ChatList(ChatsOf(FConversationKey));
+end;
+
+procedure THelpChatEngine.NewChat(const AChats: THelpChatChats);
+begin
+  if AChats.Available then
+  begin
+    SaveChat(AChats);
+    try
+      AChats.History.StartNew(AChats.Profile, AChats.Key);
+    except
+      on E: Exception do
+        ChatFailed('New chat not recorded', E, AChats.Key);
+    end;
+  end;
+  // After the index says that no chat is open: emptying the store saves
+  // nothing over the chat that was.
+  Clear(AChats.Key);
+  if AChats.Available then
+    FSettings.Log(llInfo, lsInfo, lcConversation, 'New chat', AChats.Key);
+end;
+
+procedure THelpChatEngine.NewChat;
+begin
+  NewChat(ChatsOf(FConversationKey));
+end;
+
+function THelpChatEngine.OpenChat(const AChats: THelpChatChats; const AId: string): Boolean;
+var
+  LInfo: THelpChatChatInfo;
+  LJson: string;
+begin
+  Result := False;
+  if not AChats.Available or not FActive then
+    Exit;
+  try
+    if not AChats.History.Find(AChats.Profile, AChats.Key, AId, LInfo) then
+      Exit;
+    // The open chat is kept as it is, and left: emptying the store then
+    // saves nothing over it, and reading the other chat back writes nothing.
+    SaveChat(AChats);
+    AChats.History.StartNew(AChats.Profile, AChats.Key);
+    Clear(AChats.Key);
+    if not AChats.History.Open(AChats.Profile, AChats.Key, LInfo.Id, LJson) then
+      Exit;
+    Result := FStore.FromJSON(AChats.Key, LJson);
+    if Result then
+      FSettings.Log(llInfo, lsInfo, lcConversation, Format('Chat opened: %d messages',
+        [FStore.Count(AChats.Key)]), AChats.Key);
+  except
+    on E: Exception do
+      ChatFailed('Chat not opened', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.OpenChat(const AId: string): Boolean;
+begin
+  Result := OpenChat(ChatsOf(FConversationKey), AId);
+end;
+
+function THelpChatEngine.DeleteChat(const AChats: THelpChatChats; const AId: string): Boolean;
+var
+  LCurrent: Boolean;
+begin
+  Result := False;
+  if not AChats.Available then
+    Exit;
+  try
+    Result := AChats.History.Delete(AChats.Profile, AChats.Key, AId, LCurrent);
+    if Result and LCurrent then
+      Clear(AChats.Key);
+    if Result then
+      FSettings.Log(llInfo, lsInfo, lcConversation, 'Chat deleted', AChats.Key);
+  except
+    on E: Exception do
+      ChatFailed('Chat not deleted', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.DeleteChat(const AId: string): Boolean;
+begin
+  Result := DeleteChat(ChatsOf(FConversationKey), AId);
+end;
+
+function THelpChatEngine.PinChat(const AChats: THelpChatChats; const AId: string;
+  const APinned: Boolean): Boolean;
+begin
+  Result := False;
+  if not AChats.Available then
+    Exit;
+  try
+    Result := AChats.History.Pin(AChats.Profile, AChats.Key, AId, APinned);
+  except
+    on E: Exception do
+      ChatFailed('Chat not pinned', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.PinChat(const AId: string; const APinned: Boolean): Boolean;
+begin
+  Result := PinChat(ChatsOf(FConversationKey), AId, APinned);
+end;
+
+function THelpChatEngine.RenameChat(const AChats: THelpChatChats; const AId,
+  AName: string): Boolean;
+var
+  LJson, LNewId: string;
+begin
+  Result := False;
+  if not AChats.Available or (Trim(AName) = '') then
+    Exit;
+  SaveChat(AChats);
+  try
+    if Assigned(FStore) then
+      LJson := FStore.ToJSON(AChats.Key)
+    else
+      LJson := '';
+    Result := AChats.History.Rename(AChats.Profile, AChats.Key, AId, AName, LJson, LNewId);
+    if Result then
+      FSettings.Log(llInfo, lsInfo, lcConversation, 'Chat renamed: ' + LNewId, AChats.Key);
+  except
+    on E: Exception do
+      ChatFailed('Chat not renamed', E, AChats.Key);
+  end;
+end;
+
+function THelpChatEngine.RenameChat(const AName: string): Boolean;
+begin
+  Result := RenameChat(ChatsOf(FConversationKey), '', AName);
+end;
+
+function THelpChatEngine.ChatTitle(const AChats: THelpChatChats): string;
+var
+  LInfo: THelpChatChatInfo;
+  LMessage: THelpChatMessage;
+begin
+  Result := '';
+  if not AChats.Available then
+    Exit;
+  try
+    if AChats.History.Find(AChats.Profile, AChats.Key,
+       AChats.History.CurrentId(AChats.Profile, AChats.Key), LInfo) then
+      Exit(LInfo.Title);
+  except
+    on E: Exception do
+      ChatFailed('Chat history not read', E, AChats.Key);
+  end;
+  // Not kept yet: the title it will get.
+  for LMessage in Messages(AChats.Key) do
+    if LMessage.Role = hcrUser then
+      Exit(THelpChatChatHistory.TitleOf(LMessage.Content));
+end;
+
+function THelpChatEngine.ChatTitle: string;
+begin
+  Result := ChatTitle(ChatsOf(FConversationKey));
+end;
+
+procedure THelpChatEngine.RestoreChat(const AChats: THelpChatChats;
+  const AFormer: IHelpChatStorage);
+var
+  LId, LText: string;
+begin
+  if not AChats.Available or not Assigned(FStore) then
+    Exit;
+  try
+    LId := AChats.History.CurrentId(AChats.Profile, AChats.Key);
+    if LId <> '' then
+    begin
+      LText := AChats.History.ReadChat(AChats.Profile, AChats.Key, LId);
+      // Too old, or gone: it stays in the history, and a new chat starts.
+      if (LText = '') or not FStore.FromJSON(AChats.Key, LText,
+         FSettings.ConversationMaxAgeDays) then
+        AChats.History.StartNew(AChats.Profile, AChats.Key)
+      else
+        FSettings.Log(llDetail, lsInfo, lcConversation, Format('Chat restored: ' +
+          '%d messages', [FStore.Count(AChats.Key)]), AChats.Key);
+    end
+    else if Assigned(AFormer) and not AChats.History.HasChats(AChats.Profile, AChats.Key) then
+    begin
+      // The first start with a history: the conversation of before becomes
+      // its first chat, and is not read again from where it was.
+      LText := HelpChatStorageReadText(AFormer, hskConversation, AChats.Profile, AChats.Key);
+      if (LText <> '') and FStore.FromJSON(AChats.Key, LText, FSettings.ConversationMaxAgeDays) and
+         AChats.History.Save(AChats.Profile, AChats.Key, FStore.ToJSON(AChats.Key),
+           AChats.MaxChats) then
+      begin
+        AFormer.Delete(hskConversation, AChats.Profile, AChats.Key);
+        FSettings.Log(llInfo, lsInfo, lcConversation,
+          'The conversation of before is now the first chat of the history', AChats.Key);
+      end;
+    end;
+  except
+    on E: Exception do
+      ChatFailed('Chat not restored', E, AChats.Key);
+  end;
 end;
 
 function THelpChatEngine.LoadState(const AName: string): string;
@@ -1156,6 +1512,11 @@ end;
 
 procedure THelpChatEngine.SaveConversation;
 begin
+  if FChatsOn and Assigned(FStore) then
+  begin
+    SaveChat(ChatsOf(FConversationKey));
+    Exit;
+  end;
   if FSettings.PersistConversation and Assigned(FStore) then
     try
       WriteConversation(FConversationKey);

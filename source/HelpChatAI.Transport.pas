@@ -121,6 +121,15 @@ type
     function GetAssistantName: string;
     /// <summary>The icon last set, as a data: URI; empty = none.</summary>
     function GetAssistantIcon: string;
+    /// <summary>The layout of the panel (<c>PanelTemplateFile</c>), what goes
+    /// inside <c>&lt;body&gt;</c>; empty = the built-in one. Checked by the
+    /// component before it is given here
+    /// (<c>THelpChatPanel.PanelTemplate</c>). It travels like the name of
+    /// the assistant, because the file is on the client; the next page load
+    /// is rendered with it.</summary>
+    procedure SetPanelTemplate(const AHtml: string);
+    /// <summary>The layout last set; empty = the built-in one.</summary>
+    function GetPanelTemplate: string;
     /// <summary>The slash commands the panel accepts (<c>EnabledCommands</c>
     /// of the component). Local: the session refuses the others. Remote: the
     /// server decides for everybody, and this is kept for the record.</summary>

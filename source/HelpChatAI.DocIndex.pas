@@ -66,6 +66,11 @@ const
   /// ranking, so a long page full of a common word ("report") does not bury the
   /// short page that actually answers the question.</summary>
   HELPCHAT_BODY_HITS_CAP = 5;
+  /// <summary>With <c>hsrCapKeywords</c>, keyword hits of one token counted
+  /// at most this many times in the ranking: keywords that repeat a word
+  /// (the menu paths gathered for one page) must not outweigh the title and
+  /// the body of the page about the question.</summary>
+  HELPCHAT_KEYWORD_HITS_CAP = 3;
   /// <summary>Ranking multiplier of the tokens coming from the search hint
   /// (screen keyword/label): they name the page the user is on and must beat
   /// the words of a generic question ("how do I use this screen?").</summary>
@@ -80,7 +85,7 @@ const
   /// over.</summary>
   HELPCHAT_PHRASE_WEIGHT = 3;
   /// <summary>With <c>hsrPhrase</c>: a title of two words or more (its last
-  /// "&gt;" segment) written whole in the question adds the rarity of its
+  /// "&gt;" or "›" segment) written whole in the question adds the rarity of its
   /// words this many times over: the page called like the question.</summary>
   HELPCHAT_TITLE_MATCH_WEIGHT = 6;
   /// <summary>With <c>hsrExactMatch</c>: a word of the question that the
@@ -107,14 +112,18 @@ type
   /// written whole in the question, weigh more. <c>hsrExactMatch</c>: a word
   /// the stemming shortened weighs more where the title has it unchanged.
   /// <c>hsrDistinctTitles</c>: the results take pages of different titles
-  /// first (the last "&gt;" segment of the title, so "A &gt; Item" and
-  /// "B &gt; Item" are one title), repeated ones only when nothing else
+  /// first (the last "&gt;" or "›" segment of the title, so "A &gt; Item" and
+  /// "B › Item" are one title), repeated ones only when nothing else
   /// scores. <c>hsrNormalizeHint</c>: the hint is counted once per word, and
   /// a long one shares the weight of <see cref="HELPCHAT_HINT_BUDGET" />
   /// words. <c>hsrPinHintPage</c>: the page whose title is the hint (or its
-  /// last "&gt;" segment) is always the first result.</summary>
+  /// last "&gt;" or "›" segment) is always the first result.
+  /// <c>hsrCapKeywords</c>: the keyword hits of a word count at most
+  /// <see cref="HELPCHAT_KEYWORD_HITS_CAP" /> times, as the body hits do, so
+  /// a page whose keywords repeat a common word (menu paths) does not bury
+  /// the page about the question.</summary>
   THelpChatSearchRanking = (hsrPhrase, hsrExactMatch, hsrDistinctTitles,
-    hsrNormalizeHint, hsrPinHintPage);
+    hsrNormalizeHint, hsrPinHintPage, hsrCapKeywords);
   /// <summary>A set of <see cref="THelpChatSearchRanking" />.</summary>
   THelpChatSearchRankings = set of THelpChatSearchRanking;
 
@@ -123,13 +132,14 @@ const
   /// <c>THelpChatSettings.SearchRanking</c>: every member but the pinning,
   /// which gives the first place to the page of the screen also when the
   /// question is about something else (a docsearch reply shows that page
-  /// alone).</summary>
+  /// alone). The cap of the keyword hits (<c>hsrCapKeywords</c>) is on.</summary>
   HELPCHAT_DEF_SEARCH_RANKING = [hsrPhrase, hsrExactMatch, hsrDistinctTitles,
-    hsrNormalizeHint];
+    hsrNormalizeHint, hsrCapKeywords];
   /// <summary>How a configuration file names each member of
   /// <see cref="THelpChatSearchRanking" />.</summary>
   HELPCHAT_SEARCH_RANKING_NAMES: array[THelpChatSearchRanking] of string = (
-    'phrase', 'exactMatch', 'distinctTitles', 'normalizeHint', 'pinHintPage');
+    'phrase', 'exactMatch', 'distinctTitles', 'normalizeHint', 'pinHintPage',
+    'capKeywords');
 
 type
   /// <summary>One indexed page, as the index file describes it. The index
@@ -171,7 +181,7 @@ type
       LKeywords: string; // lowercased, joined
       LText: string;
       LAreas: string;    // lowercased, '|area|area|'; empty = every assistant's
-      LLeaf: string;     // lowercased last '>' segment of the title, trimmed
+      LLeaf: string;     // lowercased last '>' or '›' segment of the title, trimmed
       TitleWords: TArray<string>; // Tokenize of the title
       LeafWords: TArray<string>;  // Tokenize of the leaf
     end;
@@ -192,6 +202,10 @@ type
     /// <summary>Fills what the scoring derives from the title, the text and
     /// the keywords already set: the lowercased copies, the leaf, the words.</summary>
     class procedure PrepareEntry(var AEntry: TScoredEntry); static;
+    /// <summary>The leaf of a breadcrumb title: the trimmed text after the last
+    /// "&gt;" or "›" (whichever comes later), or the whole title trimmed when
+    /// neither is there. Takes the lowercased title.</summary>
+    class function LeafOf(const ALowerTitle: string): string; static;
     procedure SetAreas(const Value: TArray<string>);
     function GetAreas: TArray<string>;
     /// <summary>The entries this assistant knows: those of its areas, and
@@ -205,7 +219,8 @@ type
     /// start of a word, weighted by where they are. It decides whether a
     /// page is relevant at all (above zero) and is what
     /// <c>THelpChatDocPage.Score</c> reports; the order of the results comes
-    /// from the ranking in <c>Search</c>, not from this.</summary>
+    /// from the ranking in <c>Search</c> (<c>THelpChatDocPage.Rank</c>), not
+    /// from this.</summary>
     function ScoreEntry(const AEntry: TScoredEntry; const ATokens: TArray<string>): Integer;
     /// <summary>The passages of a page around the first occurrence of each
     /// token, overlapping windows merged, in the order of the page, within
@@ -413,17 +428,25 @@ begin
   end;
 end;
 
-class procedure THelpChatDocIndex.PrepareEntry(var AEntry: TScoredEntry);
+class function THelpChatDocIndex.LeafOf(const ALowerTitle: string): string;
 var
-  P: Integer;
+  P, Q: Integer;
+begin
+  P := ALowerTitle.LastIndexOf('>');
+  Q := ALowerTitle.LastIndexOf(#$203A);
+  if Q > P then
+    P := Q;
+  if P >= 0 then
+    Result := Trim(ALowerTitle.Substring(P + 1))
+  else
+    Result := Trim(ALowerTitle);
+end;
+
+class procedure THelpChatDocIndex.PrepareEntry(var AEntry: TScoredEntry);
 begin
   AEntry.LTitle := AEntry.Title.ToLower;
   AEntry.LText := AEntry.Text.ToLower;
-  AEntry.LLeaf := AEntry.LTitle;
-  P := AEntry.LLeaf.LastIndexOf('>');
-  if P >= 0 then
-    AEntry.LLeaf := AEntry.LLeaf.Substring(P + 1);
-  AEntry.LLeaf := Trim(AEntry.LLeaf);
+  AEntry.LLeaf := LeafOf(AEntry.LTitle);
   AEntry.TitleWords := Tokenize(AEntry.LTitle);
   AEntry.LeafWords := Tokenize(AEntry.LLeaf);
 end;
@@ -1031,8 +1054,10 @@ begin
   for I := 0 to High(LEntries) do
     LScores[I] := ScoreEntry(LEntries[I], LTokens);
 
-  // Ranking: rare tokens weigh more (idf), body hits are capped, so the page
-  // about the topic beats the long page that merely mentions the common word.
+  // Ranking: rare tokens weigh more (idf), body hits are capped - and keyword
+  // hits too, with hsrCapKeywords -, so the page about the topic beats the
+  // long page that merely mentions the common word, and the page whose
+  // keywords (menu paths) repeat it.
   for T := 0 to High(LTokens) do
   begin
     LToken := LTokens[T];
@@ -1055,6 +1080,8 @@ begin
     begin
       LTitleHits := CountPrefixOccurrences(LEntries[I].LTitle, LToken);
       LKeywordHits := CountPrefixOccurrences(LEntries[I].LKeywords, LToken);
+      if (hsrCapKeywords in LRanking) and (LKeywordHits > HELPCHAT_KEYWORD_HITS_CAP) then
+        LKeywordHits := HELPCHAT_KEYWORD_HITS_CAP;
       LBodyHits := CountPrefixOccurrences(LEntries[I].LText, LToken);
       if LBodyHits > HELPCHAT_BODY_HITS_CAP then
         LBodyHits := HELPCHAT_BODY_HITS_CAP;
@@ -1120,10 +1147,7 @@ begin
   if (hsrPinHintPage in LRanking) and (Trim(AHint) <> '') then
   begin
     LHint := Trim(AHint).ToLower;
-    LHintLeaf := LHint;
-    I := LHintLeaf.LastIndexOf('>');
-    if I >= 0 then
-      LHintLeaf := Trim(LHintLeaf.Substring(I + 1));
+    LHintLeaf := LeafOf(LHint);
     for I := 0 to High(LEntries) do
       if ((Trim(LEntries[I].LTitle) = LHint) or (LEntries[I].LLeaf = LHintLeaf)) and
          ((LPinIdx < 0) or (LRank[I] > LRank[LPinIdx])) then
@@ -1169,6 +1193,7 @@ begin
       LPage.Excerpt := BuildExcerpt(LEntries[LBestIdx], LTokens, LExcerptChars,
         LExcerptWindow);
       LPage.Score := LScores[LBestIdx];
+      LPage.Rank := LRank[LBestIdx];
       LPages.Add(LPage);
     end;
     Result := LPages.ToArray;

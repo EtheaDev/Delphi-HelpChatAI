@@ -63,6 +63,9 @@ type
     [Test] procedure DistinctTitles_FallsBackToRepeatedTitles;
     [Test] procedure NormalizeHint_LongHintDoesNotDrownTheQuestion;
     [Test] procedure PinHintPage_PutsTheScreenPageFirst;
+    [Test] procedure CapKeywords_RepeatedKeywordDoesNotBuryTheGuide;
+    [Test] procedure CapKeywords_KeywordStillOutweighsTheBody;
+    [Test] procedure CapKeywords_NameRoundTrip;
     [Test] procedure Retriever_HandlerHasTheLastWord;
     [Test] procedure Retriever_Detached_IsTheIndexAlone;
     [Test] procedure Settings_Search_RoundTrip_AndAssign;
@@ -131,7 +134,7 @@ var
 begin
   Assert.IsTrue(FIndex.Ranking = HELPCHAT_DEF_SEARCH_RANKING, 'an index starts with the default');
   Assert.IsTrue(HELPCHAT_DEF_SEARCH_RANKING = [hsrPhrase, hsrExactMatch, hsrDistinctTitles,
-    hsrNormalizeHint], 'pinning is opt-in');
+    hsrNormalizeHint, hsrCapKeywords], 'pinning is opt-in');
   LSettings := THelpChatSettings.Create;
   try
     Assert.IsTrue(LSettings.SearchRanking = HELPCHAT_DEF_SEARCH_RANKING,
@@ -230,6 +233,60 @@ begin
     'and the page whose title is the hint');
   Assert.AreEqual('Examples', FirstTitle(QUERY, 'Nothing like it', [hsrPinHintPage]),
     'no such page: the ranking as it is');
+end;
+
+procedure TSearchRankingTests.CapKeywords_RepeatedKeywordDoesNotBuryTheGuide;
+const
+  QUERY = 'How do I print the invoice?';
+var
+  LKeywords: string;
+  I: Integer;
+begin
+  // Tokens "print" and "invoi"; five pages: idf(print) = Ln(1 + 5/1) = 1.79,
+  // idf(invoi) = Ln(1 + 5/2) = 1.25. The guide: title and body, 1.79 * (6 + 2)
+  // + 1.25 * (6 + 1) = 23.1 before any bonus (58 with phrase, whole title and
+  // exact word). The group: "invoice" 30 times in its keywords, 1.25 * 30 * 3
+  // = 112.8 uncapped, 1.25 * 3 * 3 = 11.3 capped.
+  AddFillers;
+  LKeywords := '';
+  for I := 1 to 30 do
+    LKeywords := LKeywords + 'Sales > Invoice > Entry ' + IntToStr(I) + '; ';
+  FIndex.AddPage('Documents Group', 'group.md', '', 'The documents of the group.', LKeywords);
+  FIndex.AddPage('Print the Invoice', 'print-invoice.md', '',
+    'To print the invoice open it and press Print.');
+  Assert.AreEqual('Print the Invoice', FirstTitle(QUERY, '', HELPCHAT_DEF_SEARCH_RANKING),
+    'the keyword hits are capped: the page about the question wins');
+  Assert.AreEqual('Documents Group', FirstTitle(QUERY, '',
+    HELPCHAT_DEF_SEARCH_RANKING - [hsrCapKeywords]),
+    'uncapped, the repeated keyword buries the guide - the case of the request');
+end;
+
+procedure TSearchRankingTests.CapKeywords_KeywordStillOutweighsTheBody;
+const
+  QUERY = 'archive';
+begin
+  // One keyword hit is 3 * idf, two body hits 2 * idf: the cap leaves the
+  // weight of a keyword alone.
+  AddFillers;
+  FIndex.AddPage('Notes', 'notes.md', '', 'Old notes go to the archive, the archive keeps them.');
+  FIndex.AddPage('Storage', 'storage.md', '', 'Where the files go.', 'archive');
+  Assert.AreEqual('Storage', FirstTitle(QUERY, '', HELPCHAT_DEF_SEARCH_RANKING));
+  Assert.AreEqual('Storage', FirstTitle(QUERY, '', [hsrCapKeywords]));
+end;
+
+procedure TSearchRankingTests.CapKeywords_NameRoundTrip;
+var
+  LNames: TArray<string>;
+begin
+  Assert.AreEqual('capKeywords', HELPCHAT_SEARCH_RANKING_NAMES[hsrCapKeywords]);
+  LNames := HelpChatSearchRankingToNames([hsrCapKeywords]);
+  Assert.AreEqual(1, Integer(Length(LNames)));
+  Assert.AreEqual('capKeywords', LNames[0]);
+  Assert.IsTrue(HelpChatNamesToSearchRanking(['capKeywords']) = [hsrCapKeywords]);
+  Assert.IsTrue(HelpChatNamesToSearchRanking(['hsrCapKeywords']) = [hsrCapKeywords],
+    'the identifier is read too');
+  Assert.IsTrue(HelpChatNamesToSearchRanking(HelpChatSearchRankingToNames(
+    HELPCHAT_DEF_SEARCH_RANKING)) = HELPCHAT_DEF_SEARCH_RANKING);
 end;
 
 procedure TSearchRankingTests.ReverseAndAdd(Sender: TObject; const AIndex: THelpChatDocIndex;

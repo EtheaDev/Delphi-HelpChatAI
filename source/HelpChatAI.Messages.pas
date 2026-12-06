@@ -131,6 +131,13 @@ type
     hcmUiHelp,
     /// <summary>Panel: the button that clears the conversation.</summary>
     hcmUiClear,
+    hcmUiNewChat,
+    hcmUiChats,
+    hcmUiChatPin,
+    hcmUiChatRename,
+    hcmUiChatUnpin,
+    hcmUiChatDelete,
+    hcmUiChatsEmpty,
     /// <summary>Panel: the label of a button that closes something.</summary>
     hcmUiClose,
     /// <summary>Panel: what the empty question box says.</summary>
@@ -208,6 +215,10 @@ type
     hcmCmdStats,
     /// <summary>Description of <c>/clear</c>.</summary>
     hcmCmdClear,
+    hcmCmdRename,
+    hcmCmdRenameUsage,
+    hcmCmdRenamed,
+    hcmCmdNoChats,
     /// <summary>Description of <c>/pdf</c>.</summary>
     hcmCmdPdf,
     /// <summary>Description of <c>/copy</c>.</summary>
@@ -295,6 +306,7 @@ type
     hcmCmdTitlePrompt,
     /// <summary>Heading of the answer of <c>/run</c>.</summary>
     hcmCmdTitleRun,
+    hcmCmdTitleRename,
     /// <summary>A file of a type no model reads: %s is the extension,
     /// %s the list of the accepted ones.</summary>
     hcmAttachTypeRefused,
@@ -383,6 +395,8 @@ type
     hcmSkillRecords,
     /// <summary>What the skill "pages" does, for <c>/skills</c>.</summary>
     hcmSkillPages,
+    /// <summary>What the skill "menus" does, for <c>/skills</c>.</summary>
+    hcmSkillMenus,
     /// <summary>Added to a reply the service stopped at the limit of tokens
     /// (<c>MaxTokens</c>): the user is told it is not whole, instead of being
     /// left with a sentence that ends in the middle.</summary>
@@ -499,6 +513,13 @@ resourcestring
   SEnUiTitle = 'Assistant';
   SEnUiHelp = 'Help';
   SEnUiClear = 'Clear conversation';
+  SEnUiNewChat = 'New chat';
+  SEnUiChats = 'Chat history';
+  SEnUiChatPin = 'Pin: keep this chat';
+  SEnUiChatRename = 'Click to rename the chat';
+  SEnUiChatUnpin = 'Unpin';
+  SEnUiChatDelete = 'Delete this chat';
+  SEnUiChatsEmpty = 'No chats kept yet';
   SEnUiClose = 'Close';
   SEnUiPlaceholder = 'Ask a question about the application...';
   SEnUiSend = 'Send';
@@ -521,6 +542,10 @@ resourcestring
   SEnCmdCheck = 'The configuration check of the assistant';
   SEnCmdStats = 'Timing of the last answer';
   SEnCmdClear = 'Clear the conversation';
+  SEnCmdRename = 'Renames the chat, and the file it is kept in';
+  SEnCmdRenameUsage = 'Write the new name after the command: /rename Quarterly report';
+  SEnCmdRenamed = 'The chat is now called "%s".';
+  SEnCmdNoChats = 'This assistant keeps no chat history.';
   SEnCmdPdf = 'Save the conversation as PDF';
   SEnCmdCopy = 'Copy the last answer';
   SEnCmdAttach = 'Attach a file';
@@ -559,6 +584,7 @@ resourcestring
   SEnCmdTitleStats = 'Timing of the last answer';
   SEnCmdTitlePrompt = 'System prompt of the last question';
   SEnCmdTitleRun = 'Action run';
+  SEnCmdTitleRename = 'Name of the chat';
   SEnUiMic = 'Dictate the question';
   SEnVoiceConsentNeeded = 'Dictation goes through the online speech recognition of Windows, which is not enabled on this computer.' + sLineBreak + sLineBreak + 'The Windows settings will now open: turn on Online speech recognition, then press the microphone again.';
   SEnVoiceUnavailable = 'Speech recognition is not available on this computer. Check Settings, Privacy, Speech, and that the language pack is installed.';
@@ -617,6 +643,7 @@ resourcestring
   SEnSkillCommands = 'Lists the buttons of the window and presses one, asking first; never one that saves.';
   SEnSkillRecords = 'Counts the records of the lists of the window and moves to the one you name.';
   SEnSkillPages = 'Brings a page (a tab) of the window to the front.';
+  SEnSkillMenus = 'Lists the menu items and the other commands of the window bound to an action, and runs one, asking first; never one that saves.';
 
   // ---- Italian -------------------------------------------------------------
   SItGreeting = 'Ciao! Chiedimi qualsiasi cosa su come usare l''applicazione.';
@@ -646,6 +673,13 @@ resourcestring
   SItUiTitle = 'Assistente';
   SItUiHelp = 'Aiuto';
   SItUiClear = 'Azzera conversazione';
+  SItUiNewChat = 'Nuova chat';
+  SItUiChats = 'Cronologia delle chat';
+  SItUiChatPin = 'Fissa: conserva questa chat';
+  SItUiChatRename = 'Clic per rinominare la chat';
+  SItUiChatUnpin = 'Non fissare più';
+  SItUiChatDelete = 'Elimina questa chat';
+  SItUiChatsEmpty = 'Nessuna chat conservata';
   SItUiClose = 'Chiudi';
   SItUiPlaceholder = 'Fai una domanda sull''applicazione...';
   SItUiSend = 'Invia';
@@ -668,6 +702,10 @@ resourcestring
   SItCmdCheck = 'Il controllo della configurazione dell''assistente';
   SItCmdStats = 'I tempi dell''ultima risposta';
   SItCmdClear = 'Azzera la conversazione';
+  SItCmdRename = 'Rinomina la chat, e il file in cui è conservata';
+  SItCmdRenameUsage = 'Scrivi il nuovo nome dopo il comando: /rename Report trimestrale';
+  SItCmdRenamed = 'La chat ora si chiama "%s".';
+  SItCmdNoChats = 'Questo assistente non conserva la cronologia delle chat.';
   SItCmdPdf = 'Salva la conversazione in PDF';
   SItCmdCopy = 'Copia l''ultima risposta';
   SItCmdAttach = 'Allega un file';
@@ -706,6 +744,7 @@ resourcestring
   SItCmdTitleStats = 'Tempi dell''ultima risposta';
   SItCmdTitlePrompt = 'Prompt di sistema dell''ultima domanda';
   SItCmdTitleRun = 'Azione eseguita';
+  SItCmdTitleRename = 'Nome della chat';
   SItUiMic = 'Detta la domanda';
   SItVoiceConsentNeeded = 'La dettatura passa dal riconoscimento vocale online di Windows, che su questo computer non è abilitato.' + sLineBreak + sLineBreak + 'Verrà aperta la pagina delle impostazioni di Windows: attiva Riconoscimento vocale online, poi premi di nuovo il microfono.';
   SItVoiceUnavailable = 'Il riconoscimento vocale non è disponibile su questo computer. Controlla Impostazioni, Privacy, Riconoscimento vocale, e che il pacchetto della lingua sia installato.';
@@ -764,6 +803,7 @@ resourcestring
   SItSkillCommands = 'Elenca i pulsanti della finestra e ne preme uno, chiedendo prima; mai uno che salva.';
   SItSkillRecords = 'Conta i record delle liste della finestra e si sposta su quello che nomini.';
   SItSkillPages = 'Porta in primo piano una pagina (una scheda) della finestra.';
+  SItSkillMenus = 'Elenca le voci di menu e gli altri comandi della finestra collegati a un''azione, e ne esegue uno, chiedendo prima; mai uno che salva.';
 
   // ---- Spanish -------------------------------------------------------------
   SEsGreeting = '¡Hola! Pregúntame lo que quieras sobre cómo usar la aplicación.';
@@ -793,6 +833,13 @@ resourcestring
   SEsUiTitle = 'Asistente';
   SEsUiHelp = 'Ayuda';
   SEsUiClear = 'Borrar la conversación';
+  SEsUiNewChat = 'Nuevo chat';
+  SEsUiChats = 'Historial de chats';
+  SEsUiChatPin = 'Fijar: conservar este chat';
+  SEsUiChatRename = 'Haz clic para cambiar el nombre del chat';
+  SEsUiChatUnpin = 'Dejar de fijar';
+  SEsUiChatDelete = 'Eliminar este chat';
+  SEsUiChatsEmpty = 'Todavía no hay chats guardados';
   SEsUiClose = 'Cerrar';
   SEsUiPlaceholder = 'Haz una pregunta sobre la aplicación...';
   SEsUiSend = 'Enviar';
@@ -815,6 +862,10 @@ resourcestring
   SEsCmdCheck = 'La comprobación de la configuración del asistente';
   SEsCmdStats = 'Tiempos de la última respuesta';
   SEsCmdClear = 'Borra la conversación';
+  SEsCmdRename = 'Cambia el nombre del chat y del archivo en que se guarda';
+  SEsCmdRenameUsage = 'Escribe el nuevo nombre después del comando: /rename Informe trimestral';
+  SEsCmdRenamed = 'El chat ahora se llama "%s".';
+  SEsCmdNoChats = 'Este asistente no guarda el historial de chats.';
   SEsCmdPdf = 'Guarda la conversación como PDF';
   SEsCmdCopy = 'Copia la última respuesta';
   SEsCmdAttach = 'Adjunta un archivo';
@@ -853,6 +904,7 @@ resourcestring
   SEsCmdTitleStats = 'Tiempos de la última respuesta';
   SEsCmdTitlePrompt = 'Prompt de sistema de la última pregunta';
   SEsCmdTitleRun = 'Acción ejecutada';
+  SEsCmdTitleRename = 'Nombre del chat';
   SEsUiMic = 'Dictar la pregunta';
   SEsVoiceConsentNeeded = 'El dictado usa el reconocimiento de voz en línea de Windows, que no está activado en este equipo.' + sLineBreak + sLineBreak + 'Ahora se abrirá la configuración de Windows: activa Reconocimiento de voz en línea y vuelve a pulsar el micrófono.';
   SEsVoiceUnavailable = 'El reconocimiento de voz no está disponible en este equipo. Revisa Configuración, Privacidad, Voz, y que el paquete de idioma esté instalado.';
@@ -911,6 +963,7 @@ resourcestring
   SEsSkillCommands = 'Enumera los botones de la ventana y pulsa uno, preguntando antes; nunca uno que guarde.';
   SEsSkillRecords = 'Cuenta los registros de las listas de la ventana y se mueve al que tú nombres.';
   SEsSkillPages = 'Trae al frente una página (una pestaña) de la ventana.';
+  SEsSkillMenus = 'Enumera los elementos de menú y los demás comandos de la ventana asociados a una acción, y ejecuta uno, preguntando antes; nunca uno que guarde.';
 
   // ---- French --------------------------------------------------------------
   SFrGreeting = 'Bonjour ! Posez-moi toutes vos questions sur l''utilisation de l''application.';
@@ -940,6 +993,13 @@ resourcestring
   SFrUiTitle = 'Assistant';
   SFrUiHelp = 'Aide';
   SFrUiClear = 'Effacer la conversation';
+  SFrUiNewChat = 'Nouveau chat';
+  SFrUiChats = 'Historique des chats';
+  SFrUiChatPin = 'Épingler : garder ce chat';
+  SFrUiChatRename = 'Cliquez pour renommer le chat';
+  SFrUiChatUnpin = 'Désépingler';
+  SFrUiChatDelete = 'Supprimer ce chat';
+  SFrUiChatsEmpty = 'Aucun chat conservé pour l''instant';
   SFrUiClose = 'Fermer';
   SFrUiPlaceholder = 'Posez une question sur l''application...';
   SFrUiSend = 'Envoyer';
@@ -962,6 +1022,10 @@ resourcestring
   SFrCmdCheck = 'La vérification de la configuration de l''assistant';
   SFrCmdStats = 'Temps de la dernière réponse';
   SFrCmdClear = 'Efface la conversation';
+  SFrCmdRename = 'Renomme le chat, et le fichier où il est conservé';
+  SFrCmdRenameUsage = 'Écrivez le nouveau nom après la commande : /rename Rapport trimestriel';
+  SFrCmdRenamed = 'Le chat s''appelle maintenant « %s ».';
+  SFrCmdNoChats = 'Cet assistant ne conserve pas l''historique des chats.';
   SFrCmdPdf = 'Enregistre la conversation en PDF';
   SFrCmdCopy = 'Copie la dernière réponse';
   SFrCmdAttach = 'Joint un fichier';
@@ -1000,6 +1064,7 @@ resourcestring
   SFrCmdTitleStats = 'Temps de la dernière réponse';
   SFrCmdTitlePrompt = 'Prompt système de la dernière question';
   SFrCmdTitleRun = 'Action exécutée';
+  SFrCmdTitleRename = 'Nom du chat';
   SFrUiMic = 'Dicter la question';
   SFrVoiceConsentNeeded = 'La dictée passe par la reconnaissance vocale en ligne de Windows, qui n''est pas activée sur cet ordinateur.' + sLineBreak + sLineBreak + 'Les paramètres de Windows vont s''ouvrir : activez Reconnaissance vocale en ligne, puis appuyez de nouveau sur le microphone.';
   SFrVoiceUnavailable = 'La reconnaissance vocale n''est pas disponible sur cet ordinateur. Vérifiez Paramètres, Confidentialité, Voix, et que le module linguistique est installé.';
@@ -1058,6 +1123,7 @@ resourcestring
   SFrSkillCommands = 'Liste les boutons de la fenêtre et appuie sur l''un d''eux, en demandant d''abord ; jamais un qui enregistre.';
   SFrSkillRecords = 'Compte les enregistrements des listes de la fenêtre et se place sur celui que vous nommez.';
   SFrSkillPages = 'Affiche une page (un onglet) de la fenêtre.';
+  SFrSkillMenus = 'Liste les éléments de menu et les autres commandes de la fenêtre liés à une action, et en exécute une, en demandant d''abord ; jamais une qui enregistre.';
 
   // ---- German --------------------------------------------------------------
   SDeGreeting = 'Hallo! Fragen Sie mich alles zur Bedienung der Anwendung.';
@@ -1087,6 +1153,13 @@ resourcestring
   SDeUiTitle = 'Assistent';
   SDeUiHelp = 'Hilfe';
   SDeUiClear = 'Unterhaltung löschen';
+  SDeUiNewChat = 'Neuer Chat';
+  SDeUiChats = 'Chatverlauf';
+  SDeUiChatPin = 'Anheften: diesen Chat behalten';
+  SDeUiChatRename = 'Klicken, um den Chat umzubenennen';
+  SDeUiChatUnpin = 'Nicht mehr anheften';
+  SDeUiChatDelete = 'Diesen Chat löschen';
+  SDeUiChatsEmpty = 'Noch keine Chats gespeichert';
   SDeUiClose = 'Schließen';
   SDeUiPlaceholder = 'Stellen Sie eine Frage zur Anwendung...';
   SDeUiSend = 'Senden';
@@ -1109,6 +1182,10 @@ resourcestring
   SDeCmdCheck = 'Die Konfigurationsprüfung des Assistenten';
   SDeCmdStats = 'Zeiten der letzten Antwort';
   SDeCmdClear = 'Löscht die Unterhaltung';
+  SDeCmdRename = 'Benennt den Chat um, und die Datei, in der er gespeichert ist';
+  SDeCmdRenameUsage = 'Schreiben Sie den neuen Namen nach dem Befehl: /rename Quartalsbericht';
+  SDeCmdRenamed = 'Der Chat heißt jetzt „%s“.';
+  SDeCmdNoChats = 'Dieser Assistent speichert keinen Chatverlauf.';
   SDeCmdPdf = 'Speichert die Unterhaltung als PDF';
   SDeCmdCopy = 'Kopiert die letzte Antwort';
   SDeCmdAttach = 'Hängt eine Datei an';
@@ -1147,6 +1224,7 @@ resourcestring
   SDeCmdTitleStats = 'Zeiten der letzten Antwort';
   SDeCmdTitlePrompt = 'System-Prompt der letzten Frage';
   SDeCmdTitleRun = 'Aktion ausgeführt';
+  SDeCmdTitleRename = 'Name des Chats';
   SDeUiMic = 'Frage diktieren';
   SDeVoiceConsentNeeded = 'Das Diktieren nutzt die Online-Spracherkennung von Windows, die auf diesem Computer nicht aktiviert ist.' + sLineBreak + sLineBreak + 'Jetzt werden die Windows-Einstellungen geöffnet: Aktivieren Sie die Online-Spracherkennung und klicken Sie dann erneut auf das Mikrofon.';
   SDeVoiceUnavailable = 'Die Spracherkennung ist auf diesem Computer nicht verfügbar. Prüfen Sie Einstellungen, Datenschutz, Spracherkennung und ob das Sprachpaket installiert ist.';
@@ -1205,6 +1283,7 @@ resourcestring
   SDeSkillCommands = 'Listet die Schaltflächen des Fensters auf und drückt eine, fragt vorher; nie eine, die speichert.';
   SDeSkillRecords = 'Zählt die Datensätze der Listen des Fensters und springt zu dem, den Sie nennen.';
   SDeSkillPages = 'Bringt eine Seite (einen Reiter) des Fensters nach vorne.';
+  SDeSkillMenus = 'Listet die Menüpunkte und die anderen an eine Aktion gebundenen Befehle des Fensters auf und führt einen aus, fragt vorher; nie einen, der speichert.';
 
   // ---- Portuguese ----------------------------------------------------------
   SPtGreeting = 'Olá! Pergunte-me o que quiser sobre como utilizar a aplicação.';
@@ -1234,6 +1313,13 @@ resourcestring
   SPtUiTitle = 'Assistente';
   SPtUiHelp = 'Ajuda';
   SPtUiClear = 'Limpar a conversa';
+  SPtUiNewChat = 'Novo chat';
+  SPtUiChats = 'Histórico de chats';
+  SPtUiChatPin = 'Fixar: manter este chat';
+  SPtUiChatRename = 'Clique para mudar o nome do chat';
+  SPtUiChatUnpin = 'Desafixar';
+  SPtUiChatDelete = 'Eliminar este chat';
+  SPtUiChatsEmpty = 'Ainda não há chats guardados';
   SPtUiClose = 'Fechar';
   SPtUiPlaceholder = 'Faça uma pergunta sobre a aplicação...';
   SPtUiSend = 'Enviar';
@@ -1256,6 +1342,10 @@ resourcestring
   SPtCmdCheck = 'A verificação da configuração do assistente';
   SPtCmdStats = 'Tempos da última resposta';
   SPtCmdClear = 'Limpa a conversa';
+  SPtCmdRename = 'Muda o nome do chat e do ficheiro em que é guardado';
+  SPtCmdRenameUsage = 'Escreva o novo nome depois do comando: /rename Relatório trimestral';
+  SPtCmdRenamed = 'O chat agora chama-se "%s".';
+  SPtCmdNoChats = 'Este assistente não guarda o histórico de chats.';
   SPtCmdPdf = 'Guarda a conversa em PDF';
   SPtCmdCopy = 'Copia a última resposta';
   SPtCmdAttach = 'Anexa um ficheiro';
@@ -1294,6 +1384,7 @@ resourcestring
   SPtCmdTitleStats = 'Tempos da última resposta';
   SPtCmdTitlePrompt = 'Prompt de sistema da última pergunta';
   SPtCmdTitleRun = 'Ação executada';
+  SPtCmdTitleRename = 'Nome do chat';
   SPtUiMic = 'Ditar a pergunta';
   SPtVoiceConsentNeeded = 'O ditado usa o reconhecimento de voz online do Windows, que não está ativado neste computador.' + sLineBreak + sLineBreak + 'As definições do Windows vão abrir-se agora: ative o Reconhecimento de voz online e depois prima novamente o microfone.';
   SPtVoiceUnavailable = 'O reconhecimento de voz não está disponível neste computador. Verifique Definições, Privacidade, Voz, e se o pacote de idioma está instalado.';
@@ -1352,6 +1443,7 @@ resourcestring
   SPtSkillCommands = 'Lista os botões da janela e prime um, perguntando antes; nunca um que guarde.';
   SPtSkillRecords = 'Conta os registos das listas da janela e passa para o que indicar.';
   SPtSkillPages = 'Traz para a frente uma página (um separador) da janela.';
+  SPtSkillMenus = 'Lista os itens de menu e os outros comandos da janela ligados a uma ação, e executa um, perguntando antes; nunca um que guarde.';
 
   // ---- Norwegian ------------------------------------------------------
   SNoGreeting = 'Hei! Spør meg om hva som helst om hvordan du bruker programmet.';
@@ -1375,6 +1467,13 @@ resourcestring
   SNoUiTitle = 'Assistent';
   SNoUiHelp = 'Hjelp';
   SNoUiClear = 'Tøm samtalen';
+  SNoUiNewChat = 'Ny chat';
+  SNoUiChats = 'Chatlogg';
+  SNoUiChatPin = 'Fest: behold denne chatten';
+  SNoUiChatRename = 'Klikk for å gi chatten nytt navn';
+  SNoUiChatUnpin = 'Løsne';
+  SNoUiChatDelete = 'Slett denne chatten';
+  SNoUiChatsEmpty = 'Ingen chatter lagret ennå';
   SNoUiClose = 'Lukk';
   SNoUiPlaceholder = 'Still et spørsmål om programmet...';
   SNoUiSend = 'Send';
@@ -1397,6 +1496,10 @@ resourcestring
   SNoCmdCheck = 'Kontroll av assistentens konfigurasjon';
   SNoCmdStats = 'Tidsbruk for det siste svaret';
   SNoCmdClear = 'Tøm samtalen';
+  SNoCmdRename = 'Gir chatten nytt navn, og filen den lagres i';
+  SNoCmdRenameUsage = 'Skriv det nye navnet etter kommandoen: /rename Kvartalsrapport';
+  SNoCmdRenamed = 'Chatten heter nå «%s».';
+  SNoCmdNoChats = 'Denne assistenten lagrer ingen chatlogg.';
   SNoCmdPdf = 'Lagre samtalen som PDF';
   SNoCmdCopy = 'Kopier det siste svaret';
   SNoCmdAttach = 'Legg ved en fil';
@@ -1435,6 +1538,7 @@ resourcestring
   SNoCmdTitleStats = 'Tidsbruk for det siste svaret';
   SNoCmdTitlePrompt = 'Systemprompt for det siste spørsmålet';
   SNoCmdTitleRun = 'Handling kjørt';
+  SNoCmdTitleRename = 'Navn på chatten';
   SNoUiMic = 'Dikter spørsmålet';
   SNoVoiceConsentNeeded = 'Diktering går gjennom den nettbaserte talegjenkjenningen i Windows, som ikke er aktivert på denne datamaskinen.' + sLineBreak + sLineBreak + 'Windows-innstillingene åpnes nå: slå på nettbasert talegjenkjenning, og trykk deretter på mikrofonen igjen.';
   SNoVoiceUnavailable = 'Talegjenkjenning er ikke tilgjengelig på denne datamaskinen. Sjekk Innstillinger, Personvern, Tale, og at språkpakken er installert.';
@@ -1488,6 +1592,7 @@ resourcestring
   SNoSkillCommands = 'Lister opp knappene i vinduet og trykker på én, spør først; aldri en som lagrer.';
   SNoSkillRecords = 'Teller postene i listene i vinduet og går til den du nevner.';
   SNoSkillPages = 'Henter frem en side (en fane) i vinduet.';
+  SNoSkillMenus = 'Lister opp menyvalgene og de andre kommandoene i vinduet som er knyttet til en handling, og kjører én, spør først; aldri en som lagrer.';
 
   // ---- Swedish --------------------------------------------------------
   SSvGreeting = 'Hej! Fråga mig vad som helst om hur du använder programmet.';
@@ -1511,6 +1616,13 @@ resourcestring
   SSvUiTitle = 'Assistent';
   SSvUiHelp = 'Hjälp';
   SSvUiClear = 'Rensa konversationen';
+  SSvUiNewChat = 'Ny chatt';
+  SSvUiChats = 'Chatthistorik';
+  SSvUiChatPin = 'Fäst: behåll den här chatten';
+  SSvUiChatRename = 'Klicka för att byta namn på chatten';
+  SSvUiChatUnpin = 'Lossa';
+  SSvUiChatDelete = 'Ta bort den här chatten';
+  SSvUiChatsEmpty = 'Inga sparade chattar ännu';
   SSvUiClose = 'Stäng';
   SSvUiPlaceholder = 'Ställ en fråga om programmet...';
   SSvUiSend = 'Skicka';
@@ -1533,6 +1645,10 @@ resourcestring
   SSvCmdCheck = 'Kontroll av assistentens konfiguration';
   SSvCmdStats = 'Tidsåtgång för det senaste svaret';
   SSvCmdClear = 'Rensa konversationen';
+  SSvCmdRename = 'Byter namn på chatten, och på filen den sparas i';
+  SSvCmdRenameUsage = 'Skriv det nya namnet efter kommandot: /rename Kvartalsrapport';
+  SSvCmdRenamed = 'Chatten heter nu ”%s”.';
+  SSvCmdNoChats = 'Den här assistenten sparar ingen chatthistorik.';
   SSvCmdPdf = 'Spara konversationen som PDF';
   SSvCmdCopy = 'Kopiera det senaste svaret';
   SSvCmdAttach = 'Bifoga en fil';
@@ -1571,6 +1687,7 @@ resourcestring
   SSvCmdTitleStats = 'Tidsåtgång för det senaste svaret';
   SSvCmdTitlePrompt = 'Systemprompt för den senaste frågan';
   SSvCmdTitleRun = 'Åtgärd körd';
+  SSvCmdTitleRename = 'Chattens namn';
   SSvUiMic = 'Diktera frågan';
   SSvVoiceConsentNeeded = 'Diktering går via onlinetaligenkänningen i Windows, som inte är aktiverad på den här datorn.' + sLineBreak + sLineBreak + 'Windows-inställningarna öppnas nu: aktivera taligenkänning online och tryck sedan på mikrofonen igen.';
   SSvVoiceUnavailable = 'Taligenkänning är inte tillgänglig på den här datorn. Kontrollera Inställningar, Sekretess, Tal, och att språkpaketet är installerat.';
@@ -1624,6 +1741,7 @@ resourcestring
   SSvSkillCommands = 'Listar fönstrets knappar och trycker på en, frågar först; aldrig en som sparar.';
   SSvSkillRecords = 'Räknar posterna i fönstrets listor och går till den du nämner.';
   SSvSkillPages = 'Tar fram en sida (en flik) i fönstret.';
+  SSvSkillMenus = 'Listar fönstrets menyval och andra kommandon som är kopplade till en åtgärd och kör ett, frågar först; aldrig ett som sparar.';
 
   // ---- Danish ---------------------------------------------------------
   SDaGreeting = 'Hej! Spørg mig om hvad som helst om, hvordan du bruger programmet.';
@@ -1647,6 +1765,13 @@ resourcestring
   SDaUiTitle = 'Assistent';
   SDaUiHelp = 'Hjælp';
   SDaUiClear = 'Ryd samtalen';
+  SDaUiNewChat = 'Ny chat';
+  SDaUiChats = 'Chathistorik';
+  SDaUiChatPin = 'Fastgør: behold denne chat';
+  SDaUiChatRename = 'Klik for at omdøbe chatten';
+  SDaUiChatUnpin = 'Frigør';
+  SDaUiChatDelete = 'Slet denne chat';
+  SDaUiChatsEmpty = 'Ingen gemte chats endnu';
   SDaUiClose = 'Luk';
   SDaUiPlaceholder = 'Stil et spørgsmål om programmet...';
   SDaUiSend = 'Send';
@@ -1669,6 +1794,10 @@ resourcestring
   SDaCmdCheck = 'Kontrol af assistentens konfiguration';
   SDaCmdStats = 'Tidsforbrug for det seneste svar';
   SDaCmdClear = 'Ryd samtalen';
+  SDaCmdRename = 'Omdøber chatten og den fil, den gemmes i';
+  SDaCmdRenameUsage = 'Skriv det nye navn efter kommandoen: /rename Kvartalsrapport';
+  SDaCmdRenamed = 'Chatten hedder nu »%s«.';
+  SDaCmdNoChats = 'Denne assistent gemmer ingen chathistorik.';
   SDaCmdPdf = 'Gem samtalen som PDF';
   SDaCmdCopy = 'Kopiér det seneste svar';
   SDaCmdAttach = 'Vedhæft en fil';
@@ -1707,6 +1836,7 @@ resourcestring
   SDaCmdTitleStats = 'Tidsforbrug for det seneste svar';
   SDaCmdTitlePrompt = 'Systemprompt for det seneste spørgsmål';
   SDaCmdTitleRun = 'Handling kørt';
+  SDaCmdTitleRename = 'Chattens navn';
   SDaUiMic = 'Diktér spørgsmålet';
   SDaVoiceConsentNeeded = 'Diktering går gennem onlinetalegenkendelsen i Windows, som ikke er slået til på denne computer.' + sLineBreak + sLineBreak + 'Windows-indstillingerne åbnes nu: slå onlinetalegenkendelse til, og tryk derefter på mikrofonen igen.';
   SDaVoiceUnavailable = 'Talegenkendelse er ikke tilgængelig på denne computer. Kontrollér Indstillinger, Beskyttelse af personlige oplysninger, Tale, og at sprogpakken er installeret.';
@@ -1760,6 +1890,7 @@ resourcestring
   SDaSkillCommands = 'Viser vinduets knapper og trykker på én, spørger først; aldrig én, der gemmer.';
   SDaSkillRecords = 'Tæller posterne i vinduets lister og går til den, du nævner.';
   SDaSkillPages = 'Bringer en side (en fane) i vinduet frem.';
+  SDaSkillMenus = 'Viser vinduets menupunkter og de andre kommandoer, der er knyttet til en handling, og udfører én, spørger først; aldrig én, der gemmer.';
 
 const
   LANGUAGE_CODES: array[THelpChatLanguage] of string = (
@@ -1869,6 +2000,13 @@ begin
     hcmUiTitle: Result := SEnUiTitle;
     hcmUiHelp: Result := SEnUiHelp;
     hcmUiClear: Result := SEnUiClear;
+    hcmUiNewChat: Result := SEnUiNewChat;
+    hcmUiChats: Result := SEnUiChats;
+    hcmUiChatPin: Result := SEnUiChatPin;
+    hcmUiChatRename: Result := SEnUiChatRename;
+    hcmUiChatUnpin: Result := SEnUiChatUnpin;
+    hcmUiChatDelete: Result := SEnUiChatDelete;
+    hcmUiChatsEmpty: Result := SEnUiChatsEmpty;
     hcmUiClose: Result := SEnUiClose;
     hcmUiPlaceholder: Result := SEnUiPlaceholder;
     hcmUiSend: Result := SEnUiSend;
@@ -1902,6 +2040,10 @@ begin
     hcmCmdCheck: Result := SEnCmdCheck;
     hcmCmdStats: Result := SEnCmdStats;
     hcmCmdClear: Result := SEnCmdClear;
+    hcmCmdRename: Result := SEnCmdRename;
+    hcmCmdRenameUsage: Result := SEnCmdRenameUsage;
+    hcmCmdRenamed: Result := SEnCmdRenamed;
+    hcmCmdNoChats: Result := SEnCmdNoChats;
     hcmCmdPdf: Result := SEnCmdPdf;
     hcmCmdCopy: Result := SEnCmdCopy;
     hcmCmdAttach: Result := SEnCmdAttach;
@@ -1940,6 +2082,7 @@ begin
     hcmCmdTitleStats: Result := SEnCmdTitleStats;
     hcmCmdTitlePrompt: Result := SEnCmdTitlePrompt;
     hcmCmdTitleRun: Result := SEnCmdTitleRun;
+    hcmCmdTitleRename: Result := SEnCmdTitleRename;
     hcmAttachTypeRefused: Result := SEnAttachTypeRefused;
     hcmAttachTooLarge: Result := SEnAttachTooLarge;
     hcmAttachTooMany: Result := SEnAttachTooMany;
@@ -1979,6 +2122,7 @@ begin
     hcmSkillCommands: Result := SEnSkillCommands;
     hcmSkillRecords: Result := SEnSkillRecords;
     hcmSkillPages: Result := SEnSkillPages;
+    hcmSkillMenus: Result := SEnSkillMenus;
     hcmReplyCut: Result := SEnReplyCut;
     hcmConfirmYes: Result := SEnConfirmYes;
     hcmConfirmNo: Result := SEnConfirmNo;
@@ -2011,6 +2155,13 @@ begin
     hcmUiTitle: Result := SItUiTitle;
     hcmUiHelp: Result := SItUiHelp;
     hcmUiClear: Result := SItUiClear;
+    hcmUiNewChat: Result := SItUiNewChat;
+    hcmUiChats: Result := SItUiChats;
+    hcmUiChatPin: Result := SItUiChatPin;
+    hcmUiChatRename: Result := SItUiChatRename;
+    hcmUiChatUnpin: Result := SItUiChatUnpin;
+    hcmUiChatDelete: Result := SItUiChatDelete;
+    hcmUiChatsEmpty: Result := SItUiChatsEmpty;
     hcmUiClose: Result := SItUiClose;
     hcmUiPlaceholder: Result := SItUiPlaceholder;
     hcmUiSend: Result := SItUiSend;
@@ -2044,6 +2195,10 @@ begin
     hcmCmdCheck: Result := SItCmdCheck;
     hcmCmdStats: Result := SItCmdStats;
     hcmCmdClear: Result := SItCmdClear;
+    hcmCmdRename: Result := SItCmdRename;
+    hcmCmdRenameUsage: Result := SItCmdRenameUsage;
+    hcmCmdRenamed: Result := SItCmdRenamed;
+    hcmCmdNoChats: Result := SItCmdNoChats;
     hcmCmdPdf: Result := SItCmdPdf;
     hcmCmdCopy: Result := SItCmdCopy;
     hcmCmdAttach: Result := SItCmdAttach;
@@ -2082,6 +2237,7 @@ begin
     hcmCmdTitleStats: Result := SItCmdTitleStats;
     hcmCmdTitlePrompt: Result := SItCmdTitlePrompt;
     hcmCmdTitleRun: Result := SItCmdTitleRun;
+    hcmCmdTitleRename: Result := SItCmdTitleRename;
     hcmAttachTypeRefused: Result := SItAttachTypeRefused;
     hcmAttachTooLarge: Result := SItAttachTooLarge;
     hcmAttachTooMany: Result := SItAttachTooMany;
@@ -2121,6 +2277,7 @@ begin
     hcmSkillCommands: Result := SItSkillCommands;
     hcmSkillRecords: Result := SItSkillRecords;
     hcmSkillPages: Result := SItSkillPages;
+    hcmSkillMenus: Result := SItSkillMenus;
     hcmReplyCut: Result := SItReplyCut;
     hcmConfirmYes: Result := SItConfirmYes;
     hcmConfirmNo: Result := SItConfirmNo;
@@ -2153,6 +2310,13 @@ begin
     hcmUiTitle: Result := SEsUiTitle;
     hcmUiHelp: Result := SEsUiHelp;
     hcmUiClear: Result := SEsUiClear;
+    hcmUiNewChat: Result := SEsUiNewChat;
+    hcmUiChats: Result := SEsUiChats;
+    hcmUiChatPin: Result := SEsUiChatPin;
+    hcmUiChatRename: Result := SEsUiChatRename;
+    hcmUiChatUnpin: Result := SEsUiChatUnpin;
+    hcmUiChatDelete: Result := SEsUiChatDelete;
+    hcmUiChatsEmpty: Result := SEsUiChatsEmpty;
     hcmUiClose: Result := SEsUiClose;
     hcmUiPlaceholder: Result := SEsUiPlaceholder;
     hcmUiSend: Result := SEsUiSend;
@@ -2186,6 +2350,10 @@ begin
     hcmCmdCheck: Result := SEsCmdCheck;
     hcmCmdStats: Result := SEsCmdStats;
     hcmCmdClear: Result := SEsCmdClear;
+    hcmCmdRename: Result := SEsCmdRename;
+    hcmCmdRenameUsage: Result := SEsCmdRenameUsage;
+    hcmCmdRenamed: Result := SEsCmdRenamed;
+    hcmCmdNoChats: Result := SEsCmdNoChats;
     hcmCmdPdf: Result := SEsCmdPdf;
     hcmCmdCopy: Result := SEsCmdCopy;
     hcmCmdAttach: Result := SEsCmdAttach;
@@ -2224,6 +2392,7 @@ begin
     hcmCmdTitleStats: Result := SEsCmdTitleStats;
     hcmCmdTitlePrompt: Result := SEsCmdTitlePrompt;
     hcmCmdTitleRun: Result := SEsCmdTitleRun;
+    hcmCmdTitleRename: Result := SEsCmdTitleRename;
     hcmAttachTypeRefused: Result := SEsAttachTypeRefused;
     hcmAttachTooLarge: Result := SEsAttachTooLarge;
     hcmAttachTooMany: Result := SEsAttachTooMany;
@@ -2263,6 +2432,7 @@ begin
     hcmSkillCommands: Result := SEsSkillCommands;
     hcmSkillRecords: Result := SEsSkillRecords;
     hcmSkillPages: Result := SEsSkillPages;
+    hcmSkillMenus: Result := SEsSkillMenus;
     hcmReplyCut: Result := SEsReplyCut;
     hcmConfirmYes: Result := SEsConfirmYes;
     hcmConfirmNo: Result := SEsConfirmNo;
@@ -2295,6 +2465,13 @@ begin
     hcmUiTitle: Result := SFrUiTitle;
     hcmUiHelp: Result := SFrUiHelp;
     hcmUiClear: Result := SFrUiClear;
+    hcmUiNewChat: Result := SFrUiNewChat;
+    hcmUiChats: Result := SFrUiChats;
+    hcmUiChatPin: Result := SFrUiChatPin;
+    hcmUiChatRename: Result := SFrUiChatRename;
+    hcmUiChatUnpin: Result := SFrUiChatUnpin;
+    hcmUiChatDelete: Result := SFrUiChatDelete;
+    hcmUiChatsEmpty: Result := SFrUiChatsEmpty;
     hcmUiClose: Result := SFrUiClose;
     hcmUiPlaceholder: Result := SFrUiPlaceholder;
     hcmUiSend: Result := SFrUiSend;
@@ -2328,6 +2505,10 @@ begin
     hcmCmdCheck: Result := SFrCmdCheck;
     hcmCmdStats: Result := SFrCmdStats;
     hcmCmdClear: Result := SFrCmdClear;
+    hcmCmdRename: Result := SFrCmdRename;
+    hcmCmdRenameUsage: Result := SFrCmdRenameUsage;
+    hcmCmdRenamed: Result := SFrCmdRenamed;
+    hcmCmdNoChats: Result := SFrCmdNoChats;
     hcmCmdPdf: Result := SFrCmdPdf;
     hcmCmdCopy: Result := SFrCmdCopy;
     hcmCmdAttach: Result := SFrCmdAttach;
@@ -2366,6 +2547,7 @@ begin
     hcmCmdTitleStats: Result := SFrCmdTitleStats;
     hcmCmdTitlePrompt: Result := SFrCmdTitlePrompt;
     hcmCmdTitleRun: Result := SFrCmdTitleRun;
+    hcmCmdTitleRename: Result := SFrCmdTitleRename;
     hcmAttachTypeRefused: Result := SFrAttachTypeRefused;
     hcmAttachTooLarge: Result := SFrAttachTooLarge;
     hcmAttachTooMany: Result := SFrAttachTooMany;
@@ -2405,6 +2587,7 @@ begin
     hcmSkillCommands: Result := SFrSkillCommands;
     hcmSkillRecords: Result := SFrSkillRecords;
     hcmSkillPages: Result := SFrSkillPages;
+    hcmSkillMenus: Result := SFrSkillMenus;
     hcmReplyCut: Result := SFrReplyCut;
     hcmConfirmYes: Result := SFrConfirmYes;
     hcmConfirmNo: Result := SFrConfirmNo;
@@ -2437,6 +2620,13 @@ begin
     hcmUiTitle: Result := SDeUiTitle;
     hcmUiHelp: Result := SDeUiHelp;
     hcmUiClear: Result := SDeUiClear;
+    hcmUiNewChat: Result := SDeUiNewChat;
+    hcmUiChats: Result := SDeUiChats;
+    hcmUiChatPin: Result := SDeUiChatPin;
+    hcmUiChatRename: Result := SDeUiChatRename;
+    hcmUiChatUnpin: Result := SDeUiChatUnpin;
+    hcmUiChatDelete: Result := SDeUiChatDelete;
+    hcmUiChatsEmpty: Result := SDeUiChatsEmpty;
     hcmUiClose: Result := SDeUiClose;
     hcmUiPlaceholder: Result := SDeUiPlaceholder;
     hcmUiSend: Result := SDeUiSend;
@@ -2470,6 +2660,10 @@ begin
     hcmCmdCheck: Result := SDeCmdCheck;
     hcmCmdStats: Result := SDeCmdStats;
     hcmCmdClear: Result := SDeCmdClear;
+    hcmCmdRename: Result := SDeCmdRename;
+    hcmCmdRenameUsage: Result := SDeCmdRenameUsage;
+    hcmCmdRenamed: Result := SDeCmdRenamed;
+    hcmCmdNoChats: Result := SDeCmdNoChats;
     hcmCmdPdf: Result := SDeCmdPdf;
     hcmCmdCopy: Result := SDeCmdCopy;
     hcmCmdAttach: Result := SDeCmdAttach;
@@ -2508,6 +2702,7 @@ begin
     hcmCmdTitleStats: Result := SDeCmdTitleStats;
     hcmCmdTitlePrompt: Result := SDeCmdTitlePrompt;
     hcmCmdTitleRun: Result := SDeCmdTitleRun;
+    hcmCmdTitleRename: Result := SDeCmdTitleRename;
     hcmAttachTypeRefused: Result := SDeAttachTypeRefused;
     hcmAttachTooLarge: Result := SDeAttachTooLarge;
     hcmAttachTooMany: Result := SDeAttachTooMany;
@@ -2547,6 +2742,7 @@ begin
     hcmSkillCommands: Result := SDeSkillCommands;
     hcmSkillRecords: Result := SDeSkillRecords;
     hcmSkillPages: Result := SDeSkillPages;
+    hcmSkillMenus: Result := SDeSkillMenus;
     hcmReplyCut: Result := SDeReplyCut;
     hcmConfirmYes: Result := SDeConfirmYes;
     hcmConfirmNo: Result := SDeConfirmNo;
@@ -2579,6 +2775,13 @@ begin
     hcmUiTitle: Result := SPtUiTitle;
     hcmUiHelp: Result := SPtUiHelp;
     hcmUiClear: Result := SPtUiClear;
+    hcmUiNewChat: Result := SPtUiNewChat;
+    hcmUiChats: Result := SPtUiChats;
+    hcmUiChatPin: Result := SPtUiChatPin;
+    hcmUiChatRename: Result := SPtUiChatRename;
+    hcmUiChatUnpin: Result := SPtUiChatUnpin;
+    hcmUiChatDelete: Result := SPtUiChatDelete;
+    hcmUiChatsEmpty: Result := SPtUiChatsEmpty;
     hcmUiClose: Result := SPtUiClose;
     hcmUiPlaceholder: Result := SPtUiPlaceholder;
     hcmUiSend: Result := SPtUiSend;
@@ -2612,6 +2815,10 @@ begin
     hcmCmdCheck: Result := SPtCmdCheck;
     hcmCmdStats: Result := SPtCmdStats;
     hcmCmdClear: Result := SPtCmdClear;
+    hcmCmdRename: Result := SPtCmdRename;
+    hcmCmdRenameUsage: Result := SPtCmdRenameUsage;
+    hcmCmdRenamed: Result := SPtCmdRenamed;
+    hcmCmdNoChats: Result := SPtCmdNoChats;
     hcmCmdPdf: Result := SPtCmdPdf;
     hcmCmdCopy: Result := SPtCmdCopy;
     hcmCmdAttach: Result := SPtCmdAttach;
@@ -2650,6 +2857,7 @@ begin
     hcmCmdTitleStats: Result := SPtCmdTitleStats;
     hcmCmdTitlePrompt: Result := SPtCmdTitlePrompt;
     hcmCmdTitleRun: Result := SPtCmdTitleRun;
+    hcmCmdTitleRename: Result := SPtCmdTitleRename;
     hcmAttachTypeRefused: Result := SPtAttachTypeRefused;
     hcmAttachTooLarge: Result := SPtAttachTooLarge;
     hcmAttachTooMany: Result := SPtAttachTooMany;
@@ -2689,6 +2897,7 @@ begin
     hcmSkillCommands: Result := SPtSkillCommands;
     hcmSkillRecords: Result := SPtSkillRecords;
     hcmSkillPages: Result := SPtSkillPages;
+    hcmSkillMenus: Result := SPtSkillMenus;
     hcmReplyCut: Result := SPtReplyCut;
     hcmConfirmYes: Result := SPtConfirmYes;
     hcmConfirmNo: Result := SPtConfirmNo;
@@ -2721,6 +2930,13 @@ begin
     hcmUiTitle: Result := SNoUiTitle;
     hcmUiHelp: Result := SNoUiHelp;
     hcmUiClear: Result := SNoUiClear;
+    hcmUiNewChat: Result := SNoUiNewChat;
+    hcmUiChats: Result := SNoUiChats;
+    hcmUiChatPin: Result := SNoUiChatPin;
+    hcmUiChatRename: Result := SNoUiChatRename;
+    hcmUiChatUnpin: Result := SNoUiChatUnpin;
+    hcmUiChatDelete: Result := SNoUiChatDelete;
+    hcmUiChatsEmpty: Result := SNoUiChatsEmpty;
     hcmUiClose: Result := SNoUiClose;
     hcmUiPlaceholder: Result := SNoUiPlaceholder;
     hcmUiSend: Result := SNoUiSend;
@@ -2754,6 +2970,10 @@ begin
     hcmCmdCheck: Result := SNoCmdCheck;
     hcmCmdStats: Result := SNoCmdStats;
     hcmCmdClear: Result := SNoCmdClear;
+    hcmCmdRename: Result := SNoCmdRename;
+    hcmCmdRenameUsage: Result := SNoCmdRenameUsage;
+    hcmCmdRenamed: Result := SNoCmdRenamed;
+    hcmCmdNoChats: Result := SNoCmdNoChats;
     hcmCmdPdf: Result := SNoCmdPdf;
     hcmCmdCopy: Result := SNoCmdCopy;
     hcmCmdAttach: Result := SNoCmdAttach;
@@ -2792,6 +3012,7 @@ begin
     hcmCmdTitleStats: Result := SNoCmdTitleStats;
     hcmCmdTitlePrompt: Result := SNoCmdTitlePrompt;
     hcmCmdTitleRun: Result := SNoCmdTitleRun;
+    hcmCmdTitleRename: Result := SNoCmdTitleRename;
     hcmAttachTypeRefused: Result := SNoAttachTypeRefused;
     hcmAttachTooLarge: Result := SNoAttachTooLarge;
     hcmAttachTooMany: Result := SNoAttachTooMany;
@@ -2831,6 +3052,7 @@ begin
     hcmSkillCommands: Result := SNoSkillCommands;
     hcmSkillRecords: Result := SNoSkillRecords;
     hcmSkillPages: Result := SNoSkillPages;
+    hcmSkillMenus: Result := SNoSkillMenus;
     hcmReplyCut: Result := SNoReplyCut;
     hcmConfirmYes: Result := SNoConfirmYes;
     hcmConfirmNo: Result := SNoConfirmNo;
@@ -2863,6 +3085,13 @@ begin
     hcmUiTitle: Result := SSvUiTitle;
     hcmUiHelp: Result := SSvUiHelp;
     hcmUiClear: Result := SSvUiClear;
+    hcmUiNewChat: Result := SSvUiNewChat;
+    hcmUiChats: Result := SSvUiChats;
+    hcmUiChatPin: Result := SSvUiChatPin;
+    hcmUiChatRename: Result := SSvUiChatRename;
+    hcmUiChatUnpin: Result := SSvUiChatUnpin;
+    hcmUiChatDelete: Result := SSvUiChatDelete;
+    hcmUiChatsEmpty: Result := SSvUiChatsEmpty;
     hcmUiClose: Result := SSvUiClose;
     hcmUiPlaceholder: Result := SSvUiPlaceholder;
     hcmUiSend: Result := SSvUiSend;
@@ -2896,6 +3125,10 @@ begin
     hcmCmdCheck: Result := SSvCmdCheck;
     hcmCmdStats: Result := SSvCmdStats;
     hcmCmdClear: Result := SSvCmdClear;
+    hcmCmdRename: Result := SSvCmdRename;
+    hcmCmdRenameUsage: Result := SSvCmdRenameUsage;
+    hcmCmdRenamed: Result := SSvCmdRenamed;
+    hcmCmdNoChats: Result := SSvCmdNoChats;
     hcmCmdPdf: Result := SSvCmdPdf;
     hcmCmdCopy: Result := SSvCmdCopy;
     hcmCmdAttach: Result := SSvCmdAttach;
@@ -2934,6 +3167,7 @@ begin
     hcmCmdTitleStats: Result := SSvCmdTitleStats;
     hcmCmdTitlePrompt: Result := SSvCmdTitlePrompt;
     hcmCmdTitleRun: Result := SSvCmdTitleRun;
+    hcmCmdTitleRename: Result := SSvCmdTitleRename;
     hcmAttachTypeRefused: Result := SSvAttachTypeRefused;
     hcmAttachTooLarge: Result := SSvAttachTooLarge;
     hcmAttachTooMany: Result := SSvAttachTooMany;
@@ -2973,6 +3207,7 @@ begin
     hcmSkillCommands: Result := SSvSkillCommands;
     hcmSkillRecords: Result := SSvSkillRecords;
     hcmSkillPages: Result := SSvSkillPages;
+    hcmSkillMenus: Result := SSvSkillMenus;
     hcmReplyCut: Result := SSvReplyCut;
     hcmConfirmYes: Result := SSvConfirmYes;
     hcmConfirmNo: Result := SSvConfirmNo;
@@ -3005,6 +3240,13 @@ begin
     hcmUiTitle: Result := SDaUiTitle;
     hcmUiHelp: Result := SDaUiHelp;
     hcmUiClear: Result := SDaUiClear;
+    hcmUiNewChat: Result := SDaUiNewChat;
+    hcmUiChats: Result := SDaUiChats;
+    hcmUiChatPin: Result := SDaUiChatPin;
+    hcmUiChatRename: Result := SDaUiChatRename;
+    hcmUiChatUnpin: Result := SDaUiChatUnpin;
+    hcmUiChatDelete: Result := SDaUiChatDelete;
+    hcmUiChatsEmpty: Result := SDaUiChatsEmpty;
     hcmUiClose: Result := SDaUiClose;
     hcmUiPlaceholder: Result := SDaUiPlaceholder;
     hcmUiSend: Result := SDaUiSend;
@@ -3038,6 +3280,10 @@ begin
     hcmCmdCheck: Result := SDaCmdCheck;
     hcmCmdStats: Result := SDaCmdStats;
     hcmCmdClear: Result := SDaCmdClear;
+    hcmCmdRename: Result := SDaCmdRename;
+    hcmCmdRenameUsage: Result := SDaCmdRenameUsage;
+    hcmCmdRenamed: Result := SDaCmdRenamed;
+    hcmCmdNoChats: Result := SDaCmdNoChats;
     hcmCmdPdf: Result := SDaCmdPdf;
     hcmCmdCopy: Result := SDaCmdCopy;
     hcmCmdAttach: Result := SDaCmdAttach;
@@ -3076,6 +3322,7 @@ begin
     hcmCmdTitleStats: Result := SDaCmdTitleStats;
     hcmCmdTitlePrompt: Result := SDaCmdTitlePrompt;
     hcmCmdTitleRun: Result := SDaCmdTitleRun;
+    hcmCmdTitleRename: Result := SDaCmdTitleRename;
     hcmAttachTypeRefused: Result := SDaAttachTypeRefused;
     hcmAttachTooLarge: Result := SDaAttachTooLarge;
     hcmAttachTooMany: Result := SDaAttachTooMany;
@@ -3115,6 +3362,7 @@ begin
     hcmSkillCommands: Result := SDaSkillCommands;
     hcmSkillRecords: Result := SDaSkillRecords;
     hcmSkillPages: Result := SDaSkillPages;
+    hcmSkillMenus: Result := SDaSkillMenus;
     hcmReplyCut: Result := SDaReplyCut;
     hcmConfirmYes: Result := SDaConfirmYes;
     hcmConfirmNo: Result := SDaConfirmNo;

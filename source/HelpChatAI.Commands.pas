@@ -48,6 +48,7 @@ uses
   HelpChatAI.Types,
   HelpChatAI.Messages,
   HelpChatAI.Actions,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Engine;
 
 type
@@ -83,8 +84,12 @@ type
     hccCheck,
     /// <summary>Timing of the last answer.</summary>
     hccStats,
-    /// <summary>Clears the conversation.</summary>
+    /// <summary>Clears the conversation - with a chat history, starts a new
+    /// chat and keeps the one that was.</summary>
     hccClear,
+    /// <summary>Gives the open chat a name, which is also the name of the
+    /// file it is kept in.</summary>
+    hccRename,
     /// <summary>Saves the conversation as PDF.</summary>
     hccPdf,
     /// <summary>Copies the last answer.</summary>
@@ -111,6 +116,12 @@ type
     /// the assistants of one profile, and each brings its own. nil = those
     /// of the engine.</summary>
     Actions: IHelpChatActionInvoker;
+    /// <summary>The chat history of the conversation (<c>/rename</c>): the
+    /// server passes the one of the session, <c>History</c> nil = none.</summary>
+    Chats: THelpChatChats;
+    /// <summary>The layout of the panel that asked (<c>PanelTemplateFile</c>),
+    /// empty for the built-in one: <c>/check</c> says what it lacks.</summary>
+    PanelTemplate: string;
   end;
 
 const
@@ -212,17 +223,17 @@ const
   // The order of THelpChatCommand.
   CommandNames: array[THelpChatCommand] of string = (
     'help', 'who', 'use', 'lang', 'retry', 'search', 'doc', 'pages', 'context', 'actions',
-    'skills', 'check', 'stats', 'clear', 'pdf', 'copy', 'attach', 'prompt', 'run');
+    'skills', 'check', 'stats', 'clear', 'rename', 'pdf', 'copy', 'attach', 'prompt', 'run');
   CommandDescriptions: array[THelpChatCommand] of THelpChatMsgId = (
     hcmCmdHelp, hcmCmdWho, hcmCmdUse, hcmCmdLang, hcmCmdRetry, hcmCmdSearch, hcmCmdDoc, hcmCmdPages,
-    hcmCmdContext, hcmCmdActions, hcmCmdSkills, hcmCmdCheck, hcmCmdStats, hcmCmdClear, hcmCmdPdf,
-    hcmCmdCopy, hcmCmdAttach, hcmCmdPrompt, hcmCmdRun);
+    hcmCmdContext, hcmCmdActions, hcmCmdSkills, hcmCmdCheck, hcmCmdStats, hcmCmdClear, hcmCmdRename,
+    hcmCmdPdf, hcmCmdCopy, hcmCmdAttach, hcmCmdPrompt, hcmCmdRun);
   // A command that only does something (clear, pdf...) has no answer to head:
   // its description stands in.
   CommandTitles: array[THelpChatCommand] of THelpChatMsgId = (
     hcmCmdTitleHelp, hcmCmdTitleWho, hcmCmdTitleUse, hcmCmdTitleLang, hcmCmdRetry, hcmCmdTitleSearch,
     hcmCmdDoc, hcmCmdTitlePages, hcmCmdTitleContext, hcmCmdTitleActions, hcmCmdTitleSkills, hcmCmdTitleCheck,
-    hcmCmdTitleStats, hcmCmdClear, hcmCmdPdf, hcmCmdCopy, hcmCmdAttach,
+    hcmCmdTitleStats, hcmCmdClear, hcmCmdTitleRename, hcmCmdPdf, hcmCmdCopy, hcmCmdAttach,
     hcmCmdTitlePrompt, hcmCmdTitleRun);
 
 function HelpChatCommandName(const ACommand: THelpChatCommand): string;
@@ -566,7 +577,7 @@ begin
 end;
 
 function AnswerCheck(const AEngine: THelpChatEngine;
-  const AActions: IHelpChatActionInvoker): string;
+  const AActions: IHelpChatActionInvoker; const APanelTemplate: string): string;
 var
   LIssues: THelpChatIssues;
   LTools: string;
@@ -580,6 +591,7 @@ begin
   if Assigned(AActions) then
     LTools := AActions.ToolsJson;
   LIssues := LIssues + HelpChatCheckActions(AEngine.Settings, LTools);
+  LIssues := LIssues + HelpChatCheckPanelTemplateText(APanelTemplate);
   Result := HelpChatTextToHtml(HelpChatIssuesToText(LIssues));
 end;
 
@@ -712,6 +724,29 @@ begin
   Result := HelpChatTextToHtml(HelpChatActionOutcomeText(LOutcome, LName, LResult));
 end;
 
+function AnswerRename(const AEngine: THelpChatEngine; const ARequest: THelpChatCommandRequest): string;
+var
+  LChats: THelpChatChats;
+begin
+  LChats := ARequest.Chats;
+  // A request built by hand (ExplainCommand) names no history: the engine's own.
+  if not LChats.Available and (LChats.Key = '') then
+    LChats := AEngine.ChatsOf(ARequest.ConversationKey);
+  if not LChats.Available then
+    Exit(Line(HelpChatMsg(hcmCmdNoChats, ARequest.Language)));
+  if Trim(ARequest.Args) = '' then
+  begin
+    Result := '';
+    if AEngine.ChatTitle(LChats) <> '' then
+      Result := '<p><b>' + Esc(AEngine.ChatTitle(LChats)) + '</b></p>';
+    Exit(Result + Line(HelpChatMsg(hcmCmdRenameUsage, ARequest.Language)));
+  end;
+  if not AEngine.RenameChat(LChats, '', ARequest.Args) then
+    Exit(Line(HelpChatMsg(hcmUiSendError, ARequest.Language)));
+  Result := Line(Format(HelpChatMsg(hcmCmdRenamed, ARequest.Language),
+    [AEngine.ChatTitle(LChats)]));
+end;
+
 function SearchQuery(const AEngine: THelpChatEngine; const ARequest: THelpChatCommandRequest): string;
 begin
   Result := ARequest.Args;
@@ -752,9 +787,11 @@ begin
       hccContext: Result := Result + AnswerContext(ARequest);
       hccActions: Result := Result + AnswerActions(ActionsOf(AEngine, ARequest), ARequest.Language);
       hccSkills: Result := Result + AnswerSkills(AEngine, ARequest.Language);
-      hccCheck: Result := Result + AnswerCheck(AEngine, ActionsOf(AEngine, ARequest));
+      hccCheck: Result := Result + AnswerCheck(AEngine, ActionsOf(AEngine, ARequest),
+        ARequest.PanelTemplate);
       hccPrompt: Result := Result + AnswerPrompt(AEngine, ARequest);
       hccRun: Result := Result + AnswerRun(AEngine, ARequest);
+      hccRename: Result := Result + AnswerRename(AEngine, ARequest);
     else
       // A command of the page: what it does, since there is nothing to show.
       Result := Line('/' + HelpChatCommandName(ARequest.Command) + ' - ' +

@@ -124,6 +124,8 @@ type
     FPump: IInterface;
     FPumpObj: TObject;
     FAssistantSent: Boolean;
+    FPanelTemplate: string;
+    FTemplateSent: Boolean;
     // When the server last answered a call of this session: older than
     // HELPCHAT_REMOTE_CHECK_SECONDS and the session is checked before the
     // panel is shown again.
@@ -167,6 +169,7 @@ type
     procedure PushContext;
     procedure PushTheme;
     procedure PushAssistant;
+    procedure PushTemplate;
     /// <summary>The actions to declare: the <c>ToolsJson</c> of the broker,
     /// empty when it offers none - or when the host channel is not
     /// listening, since the page could not say that a call is
@@ -261,6 +264,10 @@ type
     function GetActions: IHelpChatActionInvoker;
     function GetAssistantName: string;
     function GetAssistantIcon: string;
+    /// <summary>Kept, and posted when a session is open and it changed;
+    /// otherwise it travels with the request that opens one.</summary>
+    procedure SetPanelTemplate(const AHtml: string);
+    function GetPanelTemplate: string;
     /// <summary>Always nil: the engine is on the server.</summary>
     function GetEngine: THelpChatEngine;
     /// <summary>The handler the host channel delivers to, on the main
@@ -666,7 +673,8 @@ begin
     '&profile=' + HelpChatFormEncode(FProfile) +
     '&themeCss=' + HelpChatFormEncode(FTheme.ToCss) +
     '&assistantName=' + HelpChatFormEncode(FAssistantName) +
-    '&assistantIcon=' + HelpChatFormEncode(FAssistantIcon);
+    '&assistantIcon=' + HelpChatFormEncode(FAssistantIcon) +
+    '&panelTemplate=' + HelpChatFormEncode(FPanelTemplate);
   if Assigned(FChannel) and FChannel.IsActive then
     LBody := LBody + '&uiBase=' + HelpChatFormEncode(FChannel.GetOrigin) +
       '&uiToken=' + HelpChatFormEncode(FChannel.Token);
@@ -717,6 +725,7 @@ begin
   FLastContact := Now;
   FThemeCssSent := FTheme.ToCss;
   FAssistantSent := True;   // the session body carried them
+  FTemplateSent := True;
   // A new session knows no screen: whatever was sent to the previous one has
   // to go again.
   FContextSent := False;
@@ -896,6 +905,53 @@ begin
       FAssistantSent := True;
   except
     // Cosmetic, like the theme: the header keeps the name it was loaded with.
+  end;
+end;
+
+procedure THelpChatRemoteTransport.PushTemplate;
+var
+  LTemplate: string;
+begin
+  if not HasSession then
+    Exit;
+  FLock.Enter;
+  try
+    LTemplate := FPanelTemplate;
+  finally
+    FLock.Leave;
+  end;
+  try
+    if SessionCall(HELPCHAT_API_TEMPLATE, 'template=' + HelpChatFormEncode(LTemplate)) then
+      FTemplateSent := True;
+  except
+    // The page keeps the layout it was loaded with.
+  end;
+end;
+
+procedure THelpChatRemoteTransport.SetPanelTemplate(const AHtml: string);
+var
+  LChanged: Boolean;
+begin
+  FLock.Enter;
+  try
+    LChanged := not FTemplateSent or (AHtml <> FPanelTemplate);
+    FPanelTemplate := AHtml;
+    if LChanged then
+      FTemplateSent := False;
+  finally
+    FLock.Leave;
+  end;
+  if LChanged and HasSession then
+    PushTemplate;
+end;
+
+function THelpChatRemoteTransport.GetPanelTemplate: string;
+begin
+  FLock.Enter;
+  try
+    Result := FPanelTemplate;
+  finally
+    FLock.Leave;
   end;
 end;
 

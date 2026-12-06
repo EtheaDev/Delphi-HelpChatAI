@@ -63,6 +63,10 @@ const
   HELPCHAT_SKILL_RECORDS = 'records';
   /// <summary>Shows a page of the screen: <c>show_page</c>.</summary>
   HELPCHAT_SKILL_PAGES = 'pages';
+  /// <summary>Lists what the menus and the other controls bound to an action
+  /// offer, and runs one: <c>list_menu_commands</c>,
+  /// <c>run_menu_command</c>. Never one that saves. VCL only, for now.</summary>
+  HELPCHAT_SKILL_MENUS = 'menus';
 
   /// <summary>A value longer than this is cut before the model reads it.</summary>
   HELPCHAT_SKILL_VALUE_MAXCHARS = 300;

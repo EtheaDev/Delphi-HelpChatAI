@@ -312,6 +312,7 @@ begin
   LSettings := THelpChatSettings.Create;
   try
     LSettings.Language := hclEnglish;
+    LSettings.MaxStoredChats := 0;  // the conversation file, not a chat history
     LSettings.PersistConversation := True;
     LSettings.ConversationFile := LFile;
     LSettings.DocIndexFile := 'Z:\no\index.json';

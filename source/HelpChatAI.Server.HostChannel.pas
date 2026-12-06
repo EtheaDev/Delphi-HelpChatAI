@@ -244,6 +244,10 @@ begin
     Exit;
   end;
   LCommand := ARequestInfo.Document.Substring(HELPCHAT_API_UI.Length).Trim(['/']).ToLower;
+  // The one command with an argument: the title of the open chat.
+  if LCommand = HELPCHAT_UI_CHAT then
+    LCommand := LCommand + HELPCHAT_UI_ARG_SEPARATOR +
+      THelpChatHttpServerBase.FormField(ARequestInfo.QueryParams, 'title');
   FLock.Enter;
   try
     LHandler := FOnCommand;
