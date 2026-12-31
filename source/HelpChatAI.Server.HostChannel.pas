@@ -244,10 +244,17 @@ begin
     Exit;
   end;
   LCommand := ARequestInfo.Document.Substring(HELPCHAT_API_UI.Length).Trim(['/']).ToLower;
-  // The one command with an argument: the title of the open chat.
+  // The commands with an argument: the title of the open chat, and the
+  // model and the language a session of a remote server switched to.
   if LCommand = HELPCHAT_UI_CHAT then
     LCommand := LCommand + HELPCHAT_UI_ARG_SEPARATOR +
-      THelpChatHttpServerBase.FormField(ARequestInfo.QueryParams, 'title');
+      THelpChatHttpServerBase.FormField(ARequestInfo.QueryParams, 'title')
+  else if LCommand = HELPCHAT_UI_MODEL then
+    LCommand := LCommand + HELPCHAT_UI_ARG_SEPARATOR +
+      THelpChatHttpServerBase.FormField(ARequestInfo.QueryParams, 'name')
+  else if LCommand = HELPCHAT_UI_LANGUAGE then
+    LCommand := LCommand + HELPCHAT_UI_ARG_SEPARATOR +
+      THelpChatHttpServerBase.FormField(ARequestInfo.QueryParams, 'code');
   FLock.Enter;
   try
     LHandler := FOnCommand;

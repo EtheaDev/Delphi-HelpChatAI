@@ -45,7 +45,7 @@ uses
 
 const
   /// <summary>Library version (major.minor.release).</summary>
-  HELPCHAT_VERSION = '2.6.0';
+  HELPCHAT_VERSION = '2.7.0';
 
 type
   /// <summary>Author of a chat message.</summary>
@@ -228,6 +228,18 @@ type
     /// <c>AHint</c>, e.g. the screen type), most relevant first, up to
     /// <c>AMaxPages</c> (&lt;= 0 defaults to 3). Empty when nothing scores.</summary>
     function Search(const AQuery, AHint: string; const AMaxPages: Integer): TArray<THelpChatDocPage>;
+  end;
+
+  /// <summary>What a retriever may also tell about a text: how much of it the
+  /// manual knows. The search of the engine implements it; the runner asks it
+  /// whether a question looks written in another language than the manual,
+  /// to translate it for the search (<c>TranslateSearch</c>).</summary>
+  IHelpChatVocabulary = interface
+    ['{A83AB43E-F7CE-4C00-AA41-876A8D02CED7}']
+    /// <summary>The share (0..1) of the words of <c>AText</c> - tokens and
+    /// stems as the search makes them - that no page of the manual contains.
+    /// 0 when the text leaves no word or the manual has no page.</summary>
+    function UnknownShare(const AText: string): Double;
   end;
 
 /// <summary>How a configuration file writes a position of the context line:

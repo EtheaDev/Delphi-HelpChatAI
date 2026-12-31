@@ -142,6 +142,11 @@ type
     FEngine: THelpChatEngine;
     FProfile: string;
     FEnded: Boolean;
+    FModelName: string;
+    FLanguage: THelpChatLanguage;
+    FClientPrints: Boolean;
+    FPendingPdf: THelpChatPrintableDoc;
+    FHasPendingPdf: Boolean;
     function GetLastAccess: TDateTime;
   public
     /// <summary>The session was closed or expired. It stays alive for the
@@ -208,6 +213,28 @@ type
     /// <summary>Where this client listens for the commands of its page, and with
     /// which secret; empty = the page talks to the server it came from.</summary>
     procedure SetUiEndpoint(const ABase, AToken: string);
+    /// <summary>The client of this session prints the documents of its page
+    /// itself: a remote client with a host channel says so when it opens the
+    /// session, and <c>/api/pdf</c> then keeps the document here for it
+    /// instead of answering 501.</summary>
+    procedure SetClientPrints(const AValue: Boolean);
+    function ClientPrints: Boolean;
+    /// <summary>The document the page asked for, waiting for the client
+    /// (<c>GET /api/pdf/pending</c>). One at a time: a newer request
+    /// replaces it.</summary>
+    procedure SetPendingPdf(const ADoc: THelpChatPrintableDoc);
+    /// <summary>Hands it out once; False when there is none.</summary>
+    function TakePendingPdf(out ADoc: THelpChatPrintableDoc): Boolean;
+    /// <summary>The model this session picked, on a server where the choice
+    /// is the session's (a remote one); empty = the engine's. Not checked
+    /// here: whoever reads it asks the engine whether it still offers
+    /// it.</summary>
+    procedure SetModelName(const AName: string);
+    function GetModelName: string;
+    /// <summary>The language this session picked, likewise; <c>hclAuto</c> =
+    /// the engine's.</summary>
+    procedure SetLanguage(const ALanguage: THelpChatLanguage);
+    function GetLanguage: THelpChatLanguage;
     /// <summary>Name of the session for a log: 'local' on the desktop, a
     /// generated one on a server.</summary>
     property Id: string read FId;
@@ -314,16 +341,17 @@ type
     /// <summary>The document behind a /api/pdf request: one answer, the whole
     /// conversation or a page of the documentation folder. Without a
     /// stylesheet - the client puts its own on.</summary>
-    function BuildPdfDoc(const AEngine: THelpChatEngine; const AKey, AKind, AId: string;
+    function BuildPdfDoc(const ASession: THelpChatServerSession; const AKind, AId: string;
       out ADoc: THelpChatPrintableDoc): Boolean;
-    /// <summary>Hands that document to the host: True when there is one to
-    /// hand it to. Like a UI command, only a host in this process can
-    /// answer.</summary>
+    /// <summary>Hands that document to whoever prints it: True when there is
+    /// one to hand. The host in this process on a local server; on a remote
+    /// one the session keeps it for its client.</summary>
     function HandlePdfRequest(const ASession: THelpChatServerSession;
       const AKind, AId: string): Boolean; virtual;
-    /// <summary>True when there is a host in this process that can print a
-    /// document and ask the user where to put it.</summary>
-    function HasPdfHost: Boolean; virtual;
+    /// <summary>True when somebody can print a document of ASession and ask
+    /// the user where to put it: a host in this process, or the client of a
+    /// remote session that said it prints.</summary>
+    function HasPdfHost(const ASession: THelpChatServerSession): Boolean; virtual;
     /// <summary>Brings the context of ASession up to date just before a
     /// question is answered: nothing here, the host of a local server is
     /// asked (<c>SetContextSource</c>).</summary>
@@ -363,9 +391,30 @@ type
     /// menu from them. The name of the method and of its endpoint
     /// (<c>/api/assistants</c>) are those of 1.6, kept because they are the
     /// contract with the page.</summary>
-    function AssistantListJson(const AEngine: THelpChatEngine): string;
+    function AssistantListJson(const AEngine: THelpChatEngine;
+      const ASession: THelpChatServerSession): string;
     /// <summary>The list the page builds its flag and its menu from.</summary>
-    function LanguageListJson(const AEngine: THelpChatEngine): string;
+    function LanguageListJson(const AEngine: THelpChatEngine;
+      const ASession: THelpChatServerSession): string;
+    /// <summary>False here: a switch of model or language is the engine's,
+    /// for every session of it, and the engine remembers it - a desktop has
+    /// one user. True on a server whose sessions are of different users:
+    /// the choice is then the session's, applied to the snapshot of each of
+    /// its replies (<see cref="SessionModel" />,
+    /// <see cref="SessionLanguage" />).</summary>
+    function ChoosesPerSession: Boolean; virtual;
+    /// <summary>A session changed its model or its language (only when
+    /// <see cref="ChoosesPerSession" />): nothing here, a remote server
+    /// remembers it for the user.</summary>
+    procedure SessionChoiceChanged(const ASession: THelpChatServerSession); virtual;
+    /// <summary>The model ASession picked, when the engine still offers it;
+    /// empty = the engine's.</summary>
+    function SessionModel(const ASession: THelpChatServerSession;
+      const AEngine: THelpChatEngine): string;
+    /// <summary>The language ASession is in: the one it picked, when the
+    /// engine still offers it, else the engine's.</summary>
+    function SessionLanguage(const ASession: THelpChatServerSession;
+      const AEngine: THelpChatEngine): THelpChatLanguage;
     /// <summary>The Indy listener; nil while stopped.</summary>
     property Server: TIdHTTPServer read FServer;
     /// <summary>The connections served at once; 0 = no limit. Read at
@@ -440,7 +489,7 @@ type
       const ACommand: string): Boolean; override;
     function HandlePdfRequest(const ASession: THelpChatServerSession;
       const AKind, AId: string): Boolean; override;
-    function HasPdfHost: Boolean; override;
+    function HasPdfHost(const ASession: THelpChatServerSession): Boolean; override;
     procedure FreshenContext(const ASession: THelpChatServerSession); override;
   public
     constructor Create(const AEngine: THelpChatEngine; const AOwnsEngine: Boolean = False); override;
@@ -573,6 +622,47 @@ begin
   FProfile := AProfile;
   FCreatedAt := Now;
   FLastAccess := FCreatedAt;
+  FLanguage := hclAuto;
+end;
+
+procedure THelpChatServerSession.SetModelName(const AName: string);
+begin
+  FLock.Enter;
+  try
+    FModelName := AName;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function THelpChatServerSession.GetModelName: string;
+begin
+  FLock.Enter;
+  try
+    Result := FModelName;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure THelpChatServerSession.SetLanguage(const ALanguage: THelpChatLanguage);
+begin
+  FLock.Enter;
+  try
+    FLanguage := ALanguage;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function THelpChatServerSession.GetLanguage: THelpChatLanguage;
+begin
+  FLock.Enter;
+  try
+    Result := FLanguage;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 destructor THelpChatServerSession.Destroy;
@@ -796,6 +886,50 @@ begin
   try
     FUiBase := ABase;
     FUiToken := AToken;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure THelpChatServerSession.SetClientPrints(const AValue: Boolean);
+begin
+  FLock.Enter;
+  try
+    FClientPrints := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function THelpChatServerSession.ClientPrints: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FClientPrints;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure THelpChatServerSession.SetPendingPdf(const ADoc: THelpChatPrintableDoc);
+begin
+  FLock.Enter;
+  try
+    FPendingPdf := ADoc;
+    FHasPendingPdf := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function THelpChatServerSession.TakePendingPdf(out ADoc: THelpChatPrintableDoc): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FHasPendingPdf;
+    ADoc := FPendingPdf;
+    FPendingPdf := Default(THelpChatPrintableDoc);
+    FHasPendingPdf := False;
   finally
     FLock.Leave;
   end;
@@ -1072,6 +1206,60 @@ begin
     Result := FEngine;
 end;
 
+function THelpChatHttpServerBase.ChoosesPerSession: Boolean;
+begin
+  Result := False;
+end;
+
+procedure THelpChatHttpServerBase.SessionChoiceChanged(const ASession: THelpChatServerSession);
+begin
+  // Nothing to remember here.
+end;
+
+function THelpChatHttpServerBase.SessionModel(const ASession: THelpChatServerSession;
+  const AEngine: THelpChatEngine): string;
+var
+  LName: string;
+  LInfo: THelpChatModelInfo;
+begin
+  Result := '';
+  if not ChoosesPerSession or not Assigned(ASession) or not Assigned(AEngine) then
+    Exit;
+  LName := ASession.GetModelName;
+  if LName = '' then
+    Exit;
+  // A model the configuration dropped, or that lost its key, since the
+  // user picked it: the engine's again.
+  for LInfo in AEngine.Models do
+    if SameText(LInfo.Name, LName) then
+      Exit(LInfo.Name);
+end;
+
+function LanguageOffered(const AEngine: THelpChatEngine;
+  const ALanguage: THelpChatLanguage): Boolean;
+var
+  L: THelpChatLanguage;
+begin
+  Result := False;
+  for L in AEngine.Languages do
+    if L = ALanguage then
+      Exit(True);
+end;
+
+function THelpChatHttpServerBase.SessionLanguage(const ASession: THelpChatServerSession;
+  const AEngine: THelpChatEngine): THelpChatLanguage;
+var
+  LPicked: THelpChatLanguage;
+begin
+  Result := AEngine.ActiveLanguage;
+  if not ChoosesPerSession or not Assigned(ASession) then
+    Exit;
+  // A language the configuration no longer offers: the engine's again.
+  LPicked := ASession.GetLanguage;
+  if (LPicked <> hclAuto) and LanguageOffered(AEngine, LPicked) then
+    Result := LPicked;
+end;
+
 function THelpChatHttpServerBase.PanelOptionsFor(
   const ASession: THelpChatServerSession): THelpChatPanelOptions;
 var
@@ -1080,7 +1268,7 @@ begin
   LEngine := EngineOf(ASession);
   Result := THelpChatPanelOptions.Default;
   Result.Token := ASession.Token;
-  Result.Language := LEngine.ActiveLanguage;
+  Result.Language := SessionLanguage(ASession, LEngine);
   Result.PollIntervalMs := FPollIntervalMs;
   Result.MaxPolls := FMaxPolls;
   Result.ThemeCss := ASession.GetThemeCss;
@@ -1204,19 +1392,24 @@ begin
   end;
 end;
 
-function THelpChatHttpServerBase.BuildPdfDoc(const AEngine: THelpChatEngine;
-  const AKey, AKind, AId: string; out ADoc: THelpChatPrintableDoc): Boolean;
+function THelpChatHttpServerBase.BuildPdfDoc(const ASession: THelpChatServerSession;
+  const AKind, AId: string; out ADoc: THelpChatPrintableDoc): Boolean;
 var
+  LEngine: THelpChatEngine;
+  LKey: string;
   LLanguage: THelpChatLanguage;
   LMessage: THelpChatMessage;
   LPage: THelpChatRenderedDoc;
 begin
   ADoc := Default(THelpChatPrintableDoc);
-  LLanguage := AEngine.ActiveLanguage;
+  LEngine := EngineOf(ASession);
+  LKey := ASession.ConversationKey;
+  // The language the user reads: the session's on a remote server.
+  LLanguage := SessionLanguage(ASession, LEngine);
   ADoc.LangCode := HelpChatLanguageCode(LLanguage);
   if SameText(AKind, HELPCHAT_PDF_KIND_ANSWER) then
   begin
-    if not AEngine.TryGetMessage(AKey, AId, LMessage) or not LMessage.IsCompleted or
+    if not LEngine.TryGetMessage(LKey, AId, LMessage) or not LMessage.IsCompleted or
        (LMessage.Content.Trim = '') then
       Exit(False);
     ADoc := HelpChatMarkdownDocument(HelpChatMsg(hcmPdfAnswerTitle, LLanguage),
@@ -1225,14 +1418,14 @@ begin
   else if SameText(AKind, HELPCHAT_PDF_KIND_CONVERSATION) then
   begin
     ADoc := HelpChatConversationDocument(
-      HelpChatMsg(hcmPdfConversationTitle, LLanguage), AEngine.Messages(AKey), '',
+      HelpChatMsg(hcmPdfConversationTitle, LLanguage), LEngine.Messages(LKey), '',
       HelpChatMsg(hcmPdfUser, LLanguage), HelpChatMsg(hcmPdfAssistant, LLanguage));
     if ADoc.BodyHtml.Trim = '' then
       Exit(False);
   end
   else if SameText(AKind, HELPCHAT_PDF_KIND_PAGE) then
   begin
-    if not AEngine.RenderDocPage(AId, LPage) then
+    if not LEngine.RenderDocPage(AId, LPage) then
       Exit(False);
     // Already HTML, and with its images inlined: a documentation page is
     // rendered the same way for the panel and for the sheet of paper.
@@ -1253,7 +1446,7 @@ begin
   Result := False;
 end;
 
-function THelpChatHttpServerBase.HasPdfHost: Boolean;
+function THelpChatHttpServerBase.HasPdfHost(const ASession: THelpChatServerSession): Boolean;
 begin
   Result := False;
 end;
@@ -1295,10 +1488,11 @@ procedure THelpChatHttpServerBase.HandleApi(const ADocument: string;
   const ASession: THelpChatServerSession; ARequestInfo: TIdHTTPRequestInfo;
   AResponseInfo: TIdHTTPResponseInfo);
 var
-  LBody, LId, LKey, LMessage, LValue, LAnswer: string;
+  LBody, LId, LKey, LMessage, LValue, LAnswer, LPrevious: string;
   LContext: THelpChatContext;
   LResult: THelpChatSendResult;
   LDoc: THelpChatRenderedDoc;
+  LPdfDoc: THelpChatPrintableDoc;
   LIsPost: Boolean;
   LCommand: THelpChatCommand;
   LCmdRequest: THelpChatCommandRequest;
@@ -1351,7 +1545,8 @@ begin
     if LValue <> '' then
       LContext.HelpKeyword := LValue;
     LResult := LEngine.Send(LKey, LMessage, LContext, ASession.GetActions,
-      ASession.GetAssistantName);
+      ASession.GetAssistantName, SessionModel(ASession, LEngine),
+      SessionLanguage(ASession, LEngine));
     if LResult.Sent then
       WriteHtml(AResponseInfo, HelpChatRenderBubble(LResult.UserMessage) +
         HelpChatRenderBubble(LResult.AssistantMessage))
@@ -1491,7 +1686,7 @@ begin
 
   else if (ADocument = HELPCHAT_API_COMMANDS) and not LIsPost then
     WriteJson(AResponseInfo, HelpChatCommandsToJson(ASession.GetEnabledCommands,
-      LEngine.ActiveLanguage))
+      SessionLanguage(ASession, LEngine)))
 
   else if (ADocument = HELPCHAT_API_COMMAND_LOG) and LIsPost then
   begin
@@ -1518,7 +1713,8 @@ begin
       LCmdRequest.Args := FormField(LBody, 'args');
       LCmdRequest.ConversationKey := LKey;
       LCmdRequest.Context := ASession.GetContext;
-      LCmdRequest.Language := LEngine.ActiveLanguage;
+      LCmdRequest.Language := SessionLanguage(ASession, LEngine);
+      LCmdRequest.ModelName := SessionModel(ASession, LEngine);
       LCmdRequest.Enabled := ASession.GetEnabledCommands;
       LCmdRequest.Actions := ASession.GetActions;
       LCmdRequest.Chats := ChatsFor(ASession);
@@ -1537,7 +1733,7 @@ begin
   end
 
   else if (ADocument = HELPCHAT_API_ASSISTANTS) and not LIsPost then
-    WriteJson(AResponseInfo, AssistantListJson(LEngine))
+    WriteJson(AResponseInfo, AssistantListJson(LEngine, ASession))
 
   else if (ADocument = HELPCHAT_API_ASSISTANT_SELECT) and LIsPost then
   begin
@@ -1545,31 +1741,66 @@ begin
     // the snapshot of the settings it started with.
     if not CanSelectModel(LEngine) then
       WriteStatus(AResponseInfo, 403)
+    else if ChoosesPerSession then
+    begin
+      // The session's: the engine, and every other user of it, keep theirs.
+      // Kept when the name is none of the models offered.
+      LPrevious := ASession.GetModelName;
+      LValue := FormField(LBody, 'name');
+      ASession.SetModelName(LValue);
+      if SessionModel(ASession, LEngine) = '' then
+      begin
+        ASession.SetModelName(LPrevious);
+        WriteStatus(AResponseInfo, 404);
+      end
+      else
+      begin
+        LEngine.Settings.Log(llInfo, lsInfo, lcEngine, Format('Session %s switched to model %s',
+          [ASession.Id, LValue]));
+        SessionChoiceChanged(ASession);
+        WriteJson(AResponseInfo, AssistantListJson(LEngine, ASession));
+      end;
+    end
     else if LEngine.SelectModel(FormField(LBody, 'name')) then
     begin
       // The host is told, as for the language: the model in use is
       // something it may act on (a key to ask for, a caption of its own).
       HandleUiCommand(ASession, HELPCHAT_UI_MODEL);
-      WriteJson(AResponseInfo, AssistantListJson(LEngine));
+      WriteJson(AResponseInfo, AssistantListJson(LEngine, ASession));
     end
     else
       WriteStatus(AResponseInfo, 404);
   end
 
   else if (ADocument = HELPCHAT_API_LANGUAGES) and not LIsPost then
-    WriteJson(AResponseInfo, LanguageListJson(LEngine))
+    WriteJson(AResponseInfo, LanguageListJson(LEngine, ASession))
 
   else if (ADocument = HELPCHAT_API_LANGUAGE_SELECT) and LIsPost then
   begin
     if not CanSelectLanguage(LEngine) then
       WriteStatus(AResponseInfo, 403)
+    else if ChoosesPerSession then
+    begin
+      // Only a language the engine offers: anything else keeps the one in use.
+      if not HelpChatLanguageFromCode(FormField(LBody, 'code'), LLanguage) or
+         (LLanguage = hclAuto) or not LanguageOffered(LEngine, LLanguage) then
+        WriteStatus(AResponseInfo, 404)
+      else
+      begin
+        ASession.SetLanguage(LLanguage);
+        LEngine.Settings.Log(llInfo, lsInfo, lcEngine, Format('Session %s switched to language %s',
+          [ASession.Id, HelpChatLanguageCode(LLanguage)]));
+        SessionChoiceChanged(ASession);
+        WriteJson(AResponseInfo, LanguageListJson(LEngine, ASession));
+      end;
+    end
     else if HelpChatLanguageFromCode(FormField(LBody, 'code'), LLanguage) and
             LEngine.SelectLanguage(LLanguage) then
     begin
       // The host writes captions of its own (the window, the bubble): it is
       // told, the way the page tells it about a click, before the page reloads.
       HandleUiCommand(ASession, HELPCHAT_UI_LANGUAGE);
-      WriteJson(AResponseInfo, LanguageListJson(LEngine));
+      WriteJson(AResponseInfo, LanguageListJson(LEngine, ASession));
     end
     else
       WriteStatus(AResponseInfo, 404);
@@ -1599,13 +1830,22 @@ begin
   begin
     if not LEngine.Settings.Pdf.Enabled then
       WriteStatus(AResponseInfo, 403)
-    else if not HasPdfHost then
+    else if not HasPdfHost(ASession) then
       // Not "there is nothing to print" but "nobody here can print": the page
       // says so instead of looking broken.
       WriteStatus(AResponseInfo, 501)
     else if HandlePdfRequest(ASession, FormField(LBody, HELPCHAT_FIELD_PDF_KIND),
               FormField(LBody, HELPCHAT_FIELD_PDF_ID)) then
       WriteHtml(AResponseInfo, '')
+    else
+      WriteStatus(AResponseInfo, 404);
+  end
+
+  else if (ADocument = HELPCHAT_API_PDF_PENDING) and not LIsPost then
+  begin
+    // The client of a remote session takes what its page asked for.
+    if ASession.TakePendingPdf(LPdfDoc) then
+      WriteJson(AResponseInfo, LPdfDoc.ToJson)
     else
       WriteStatus(AResponseInfo, 404);
   end
@@ -1684,13 +1924,14 @@ begin
   Result := AEngine.CanSelectLanguage;
 end;
 
-function THelpChatHttpServerBase.LanguageListJson(const AEngine: THelpChatEngine): string;
+function THelpChatHttpServerBase.LanguageListJson(const AEngine: THelpChatEngine;
+  const ASession: THelpChatServerSession): string;
 var
   LRoot, LItem: TJSONObject;
   LItems: TJSONArray;
   LActive, L: THelpChatLanguage;
 begin
-  LActive := AEngine.ActiveLanguage;
+  LActive := SessionLanguage(ASession, AEngine);
   LRoot := TJSONObject.Create;
   try
     LRoot.AddPair('canSelect', TJSONBool.Create(CanSelectLanguage(AEngine)));
@@ -1719,12 +1960,16 @@ begin
   Result := False;
 end;
 
-function THelpChatHttpServerBase.AssistantListJson(const AEngine: THelpChatEngine): string;
+function THelpChatHttpServerBase.AssistantListJson(const AEngine: THelpChatEngine;
+  const ASession: THelpChatServerSession): string;
 var
   LRoot, LItem: TJSONObject;
   LItems: TJSONArray;
   LInfo: THelpChatModelInfo;
+  LPicked: string;
+  LActive: Boolean;
 begin
+  LPicked := SessionModel(ASession, AEngine);
   LRoot := TJSONObject.Create;
   try
     LRoot.AddPair('canSelect', TJSONBool.Create(CanSelectModel(AEngine)));
@@ -1740,8 +1985,12 @@ begin
       // The SVG itself: the page inlines it, so a monochrome icon follows
       // the colours of the theme, and the CSP needs no new source.
       LItem.AddPair('svg', HelpChatProviderIconSvg(LInfo.Icon));
-      LItem.AddPair('active', TJSONBool.Create(LInfo.Active));
-      if LInfo.Active then
+      if LPicked <> '' then
+        LActive := SameText(LInfo.Name, LPicked)
+      else
+        LActive := LInfo.Active;
+      LItem.AddPair('active', TJSONBool.Create(LActive));
+      if LActive then
         LRoot.AddPair('active', LInfo.Name);
       LItems.Add(LItem);
     end;
@@ -2105,7 +2354,7 @@ begin
   SetContext(LContext);
 end;
 
-function THelpChatLocalServer.HasPdfHost: Boolean;
+function THelpChatLocalServer.HasPdfHost(const ASession: THelpChatServerSession): Boolean;
 begin
   FLock.Enter;
   try
@@ -2130,7 +2379,7 @@ begin
     FLock.Leave;
   end;
   Result := Assigned(LHandler) and
-    BuildPdfDoc(EngineOf(ASession), ASession.ConversationKey, AKind, AId, LDoc);
+    BuildPdfDoc(ASession, AKind, AId, LDoc);
   if not Result then
     Exit;
   // The document is built here, on the HTTP thread, and printed there, on the

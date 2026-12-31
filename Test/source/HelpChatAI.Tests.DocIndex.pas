@@ -25,6 +25,8 @@ type
     [Test] procedure Search_HintOutweighsAGenericQuestion;
     [Test] procedure Excerpt_WindowsAroundHits_WithinBudget;
     [Test] procedure Excerpt_WiderWindow_KeepsTheWholeSample;
+    [Test] procedure Excerpt_GoesWhereTheWordsAreTogether;
+    [Test] procedure UnknownShare_TheWordsNoPageContains;
     [Test] procedure LoadFromJSON_KeywordsArrayOrString;
     [Test] procedure CountOccurrences;
     [Test] procedure Load_Fixture;
@@ -210,6 +212,38 @@ begin
   FIndex.ExcerptWindow := 2000;
   LPages := FRetriever.Search('xylograph', '', 1);
   Assert.Contains(LPages[0].Excerpt, 'EndOfSample', 'kept whole by 2000');
+end;
+
+procedure TDocIndexTests.Excerpt_GoesWhereTheWordsAreTogether;
+var
+  LText: string;
+  LPages: TArray<THelpChatDocPage>;
+begin
+  // The Leads page of the CRM demo: "create" first in a column of a table,
+  // the section that answers much later. The window used to go to the first.
+  LText := 'Column Meaning New Nobody has called yet Date Created, Name. ' +
+    DupeString('Moving a card between the columns changes its status. ', 40) +
+    'Create Lead Create Lead makes a new lead straight away, with no questions asked. ' +
+    DupeString('Closing text of no interest at all. ', 40);
+  FIndex.AddPage('Leads', 'leads.html', 'summary', LText);
+  FIndex.ExcerptMaxChars := 700;
+  LPages := FRetriever.Search('create a new lead', '', 1);
+  Assert.Contains(LPages[0].Excerpt, 'Create Lead makes a new lead');
+end;
+
+procedure TDocIndexTests.UnknownShare_TheWordsNoPageContains;
+begin
+  Assert.AreEqual(0.0, FIndex.UnknownShare('create a lead'), 0.001, 'no page');
+  FIndex.AddPage('Leads', 'leads.html', 'summary',
+    'Create Lead makes a new lead straight away, with no questions asked.');
+  Assert.AreEqual(0.0, FIndex.UnknownShare('How do I create a new lead?'), 0.001);
+  // "creo" and "nuovo" are unknown, "lead" is a word of the manual; "come"
+  // is a stop word.
+  Assert.AreEqual(2 / 3, FIndex.UnknownShare('Come creo un nuovo lead?'), 0.001);
+  Assert.AreEqual(0.0, FIndex.UnknownShare('?'), 0.001, 'no word left');
+  // The title and the keywords count too.
+  FIndex.AddPage('Xylograph', 'x.html', '', 'Nothing.');
+  Assert.AreEqual(0.0, FIndex.UnknownShare('xylograph'), 0.001);
 end;
 
 procedure TDocIndexTests.LoadFromJSON_KeywordsArrayOrString;

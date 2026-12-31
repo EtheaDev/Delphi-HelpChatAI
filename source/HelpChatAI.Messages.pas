@@ -118,6 +118,9 @@ type
     hcmScreenContext,
     /// <summary>Heading of the documentation excerpts in the system prompt.</summary>
     hcmRelevantDocs,
+    /// <summary>Heading of the titles of the pages found for the question,
+    /// when the text is read on demand (<c>GroundingMode</c> onDemand).</summary>
+    hcmManualPages,
     /// <summary>The word in front of a citation ("Source"), in the prompt
     /// and in the line the engine adds to an answer that cited nothing.</summary>
     hcmSource,
@@ -508,6 +511,7 @@ resourcestring
   SEnCancelled = 'The request was cancelled.';
   SEnScreenContext = 'The user is currently on the "%s" screen (type: %s).';
   SEnRelevantDocs = 'Relevant documentation excerpts:';
+  SEnManualPages = 'Pages of the manual that may be relevant (read them with the tool search_manual before explaining how to do something):';
   SEnSource = 'Source';
   SEnContextQuestion = 'How do I use the "%s" screen?';
   SEnUiTitle = 'Assistant';
@@ -668,6 +672,7 @@ resourcestring
   SItCancelled = 'La richiesta è stata annullata.';
   SItScreenContext = 'L''utente si trova nella schermata "%s" (tipo: %s).';
   SItRelevantDocs = 'Estratti di documentazione pertinenti:';
+  SItManualPages = 'Pagine del manuale forse pertinenti (leggerle con lo strumento search_manual prima di spiegare come si fa qualcosa):';
   SItSource = 'Fonte';
   SItContextQuestion = 'Come si usa la schermata "%s"?';
   SItUiTitle = 'Assistente';
@@ -828,6 +833,7 @@ resourcestring
   SEsCancelled = 'La solicitud se ha cancelado.';
   SEsScreenContext = 'El usuario está en la pantalla "%s" (tipo: %s).';
   SEsRelevantDocs = 'Fragmentos relevantes de la documentación:';
+  SEsManualPages = 'Páginas del manual que pueden ser pertinentes (léelas con la herramienta search_manual antes de explicar cómo se hace algo):';
   SEsSource = 'Fuente';
   SEsContextQuestion = '¿Cómo se usa la pantalla "%s"?';
   SEsUiTitle = 'Asistente';
@@ -988,6 +994,7 @@ resourcestring
   SFrCancelled = 'La demande a été annulée.';
   SFrScreenContext = 'L''utilisateur se trouve sur l''écran "%s" (type : %s).';
   SFrRelevantDocs = 'Extraits pertinents de la documentation :';
+  SFrManualPages = 'Pages du manuel peut-être pertinentes (lis-les avec l''outil search_manual avant d''expliquer comment faire quelque chose) :';
   SFrSource = 'Source';
   SFrContextQuestion = 'Comment utiliser l''écran "%s" ?';
   SFrUiTitle = 'Assistant';
@@ -1148,6 +1155,7 @@ resourcestring
   SDeCancelled = 'Die Anfrage wurde abgebrochen.';
   SDeScreenContext = 'Der Benutzer befindet sich gerade in der Ansicht "%s" (Typ: %s).';
   SDeRelevantDocs = 'Relevante Auszüge aus der Dokumentation:';
+  SDeManualPages = 'Möglicherweise relevante Seiten des Handbuchs (lies sie mit dem Werkzeug search_manual, bevor du erklärst, wie etwas gemacht wird):';
   SDeSource = 'Quelle';
   SDeContextQuestion = 'Wie verwende ich die Ansicht "%s"?';
   SDeUiTitle = 'Assistent';
@@ -1308,6 +1316,7 @@ resourcestring
   SPtCancelled = 'O pedido foi cancelado.';
   SPtScreenContext = 'O utilizador está no ecrã "%s" (tipo: %s).';
   SPtRelevantDocs = 'Excertos relevantes da documentação:';
+  SPtManualPages = 'Páginas do manual que podem ser pertinentes (leia-as com a ferramenta search_manual antes de explicar como fazer algo):';
   SPtSource = 'Fonte';
   SPtContextQuestion = 'Como utilizo o ecrã "%s"?';
   SPtUiTitle = 'Assistente';
@@ -1462,6 +1471,7 @@ resourcestring
   SNoCancelled = 'Forespørselen ble avbrutt.';
   SNoScreenContext = 'Brukeren er nå på skjermbildet "%s" (type: %s).';
   SNoRelevantDocs = 'Relevante utdrag fra dokumentasjonen:';
+  SNoManualPages = 'Sider i håndboken som kan være relevante (les dem med verktøyet search_manual før du forklarer hvordan noe gjøres):';
   SNoSource = 'Kilde';
   SNoContextQuestion = 'Hvordan bruker jeg skjermbildet "%s"?';
   SNoUiTitle = 'Assistent';
@@ -1611,6 +1621,7 @@ resourcestring
   SSvCancelled = 'Begäran avbröts.';
   SSvScreenContext = 'Användaren befinner sig nu på skärmbilden "%s" (typ: %s).';
   SSvRelevantDocs = 'Relevanta utdrag ur dokumentationen:';
+  SSvManualPages = 'Sidor i handboken som kan vara relevanta (läs dem med verktyget search_manual innan du förklarar hur något görs):';
   SSvSource = 'Källa';
   SSvContextQuestion = 'Hur använder jag skärmbilden "%s"?';
   SSvUiTitle = 'Assistent';
@@ -1760,6 +1771,7 @@ resourcestring
   SDaCancelled = 'Forespørgslen blev annulleret.';
   SDaScreenContext = 'Brugeren er lige nu på skærmbilledet "%s" (type: %s).';
   SDaRelevantDocs = 'Relevante uddrag fra dokumentationen:';
+  SDaManualPages = 'Sider i manualen, der kan være relevante (læs dem med værktøjet search_manual, før du forklarer, hvordan noget gøres):';
   SDaSource = 'Kilde';
   SDaContextQuestion = 'Hvordan bruger jeg skærmbilledet "%s"?';
   SDaUiTitle = 'Assistent';
@@ -1995,6 +2007,7 @@ begin
     hcmCancelled: Result := SEnCancelled;
     hcmScreenContext: Result := SEnScreenContext;
     hcmRelevantDocs: Result := SEnRelevantDocs;
+    hcmManualPages: Result := SEnManualPages;
     hcmSource: Result := SEnSource;
     hcmContextQuestion: Result := SEnContextQuestion;
     hcmUiTitle: Result := SEnUiTitle;
@@ -2150,6 +2163,7 @@ begin
     hcmCancelled: Result := SItCancelled;
     hcmScreenContext: Result := SItScreenContext;
     hcmRelevantDocs: Result := SItRelevantDocs;
+    hcmManualPages: Result := SItManualPages;
     hcmSource: Result := SItSource;
     hcmContextQuestion: Result := SItContextQuestion;
     hcmUiTitle: Result := SItUiTitle;
@@ -2305,6 +2319,7 @@ begin
     hcmCancelled: Result := SEsCancelled;
     hcmScreenContext: Result := SEsScreenContext;
     hcmRelevantDocs: Result := SEsRelevantDocs;
+    hcmManualPages: Result := SEsManualPages;
     hcmSource: Result := SEsSource;
     hcmContextQuestion: Result := SEsContextQuestion;
     hcmUiTitle: Result := SEsUiTitle;
@@ -2460,6 +2475,7 @@ begin
     hcmCancelled: Result := SFrCancelled;
     hcmScreenContext: Result := SFrScreenContext;
     hcmRelevantDocs: Result := SFrRelevantDocs;
+    hcmManualPages: Result := SFrManualPages;
     hcmSource: Result := SFrSource;
     hcmContextQuestion: Result := SFrContextQuestion;
     hcmUiTitle: Result := SFrUiTitle;
@@ -2615,6 +2631,7 @@ begin
     hcmCancelled: Result := SDeCancelled;
     hcmScreenContext: Result := SDeScreenContext;
     hcmRelevantDocs: Result := SDeRelevantDocs;
+    hcmManualPages: Result := SDeManualPages;
     hcmSource: Result := SDeSource;
     hcmContextQuestion: Result := SDeContextQuestion;
     hcmUiTitle: Result := SDeUiTitle;
@@ -2770,6 +2787,7 @@ begin
     hcmCancelled: Result := SPtCancelled;
     hcmScreenContext: Result := SPtScreenContext;
     hcmRelevantDocs: Result := SPtRelevantDocs;
+    hcmManualPages: Result := SPtManualPages;
     hcmSource: Result := SPtSource;
     hcmContextQuestion: Result := SPtContextQuestion;
     hcmUiTitle: Result := SPtUiTitle;
@@ -2925,6 +2943,7 @@ begin
     hcmCancelled: Result := SNoCancelled;
     hcmScreenContext: Result := SNoScreenContext;
     hcmRelevantDocs: Result := SNoRelevantDocs;
+    hcmManualPages: Result := SNoManualPages;
     hcmSource: Result := SNoSource;
     hcmContextQuestion: Result := SNoContextQuestion;
     hcmUiTitle: Result := SNoUiTitle;
@@ -3080,6 +3099,7 @@ begin
     hcmCancelled: Result := SSvCancelled;
     hcmScreenContext: Result := SSvScreenContext;
     hcmRelevantDocs: Result := SSvRelevantDocs;
+    hcmManualPages: Result := SSvManualPages;
     hcmSource: Result := SSvSource;
     hcmContextQuestion: Result := SSvContextQuestion;
     hcmUiTitle: Result := SSvUiTitle;
@@ -3235,6 +3255,7 @@ begin
     hcmCancelled: Result := SDaCancelled;
     hcmScreenContext: Result := SDaScreenContext;
     hcmRelevantDocs: Result := SDaRelevantDocs;
+    hcmManualPages: Result := SDaManualPages;
     hcmSource: Result := SDaSource;
     hcmContextQuestion: Result := SDaContextQuestion;
     hcmUiTitle: Result := SDaUiTitle;

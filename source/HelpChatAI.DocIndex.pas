@@ -104,6 +104,9 @@ const
   /// <summary>Default characters of context kept around each matching term
   /// (<c>ExcerptWindow</c>).</summary>
   HELPCHAT_EXCERPT_WINDOW = 600;
+  /// <summary>Occurrences of a word of the question weighed when the excerpt
+  /// chooses where to put its window.</summary>
+  HELPCHAT_EXCERPT_MAX_HITS = 64;
 
 type
   /// <summary>What the ranking of <c>Search</c> adds to the counting of the
@@ -166,7 +169,7 @@ type
   ///  one assignment under the lock; a search that started before works on
   ///  the entries it took.
   /// </summary>
-  THelpChatDocIndex = class(TInterfacedObject, IHelpChatRetriever)
+  THelpChatDocIndex = class(TInterfacedObject, IHelpChatRetriever, IHelpChatVocabulary)
   strict private
   type
     /// <summary>A page with what the scoring needs next to what is
@@ -222,8 +225,9 @@ type
     /// from the ranking in <c>Search</c> (<c>THelpChatDocPage.Rank</c>), not
     /// from this.</summary>
     function ScoreEntry(const AEntry: TScoredEntry; const ATokens: TArray<string>): Integer;
-    /// <summary>The passages of a page around the first occurrence of each
-    /// token, overlapping windows merged, in the order of the page, within
+    /// <summary>The passages of a page around one occurrence of each token -
+    /// the one with the most hits of the question's tokens close to it, the
+    /// first among equals - overlapping windows merged, in the order of the page, within
     /// <c>AMaxChars</c>, each window <c>AWindow</c> characters around its
     /// token. The whole text when it fits, its beginning when no token is
     /// found in the body (a page that matched on its title).</summary>
@@ -267,6 +271,12 @@ type
     /// an assistant whose areas match no page has an index that is
     /// available and searches that find nothing.</summary>
     function IsAvailable: Boolean;
+    /// <summary>IHelpChatVocabulary: the share of the words of
+    /// <c>AText</c> (tokens and stems as <c>Search</c> makes them, each
+    /// counted once) that no page of the areas in force has at the start of
+    /// a word, in its title, keywords or text. 0 when no word is left or
+    /// there is no page.</summary>
+    function UnknownShare(const AText: string): Double;
     function GetBaseUrl: string;
     /// <summary>The best <c>AMaxPages</c> pages (three when zero or less)
     /// among those this assistant sees, best first, each with an excerpt
@@ -576,10 +586,11 @@ var
   LWindows: TList<TWindow>;
   LWindow, LOther: TWindow;
   LToken: string;
-  P, I, LLen, LHalf, LBudget: Integer;
+  P, I, T, J, K, LLen, LHalf, LBudget, LRadius, LScore, LBestScore, LPos: Integer;
   LSb: TStringBuilder;
   LMerged: Boolean;
   LPiece: string;
+  LHits: TArray<TArray<Integer>>;
 begin
   Result := '';
   LLen := AEntry.Text.Length;
@@ -593,11 +604,41 @@ begin
     LHalf := AWindow div 2
   else
     LHalf := HELPCHAT_EXCERPT_WINDOW div 2;
+  // Where each token is found (at most HELPCHAT_EXCERPT_MAX_HITS times): the
+  // first occurrence of a word is often a passing mention - "Date Created" in
+  // a table before the section "Create Lead" - so the window goes where the
+  // words of the question are closest together, the first place among equals.
+  LRadius := LHalf div 2;
+  SetLength(LHits, Length(ATokens));
+  for I := 0 to High(ATokens) do
+  begin
+    P := FindPrefix(AEntry.LText, ATokens[I]);
+    while (P > 0) and (Length(LHits[I]) < HELPCHAT_EXCERPT_MAX_HITS) do
+    begin
+      LHits[I] := LHits[I] + [P];
+      P := FindPrefix(AEntry.LText, ATokens[I], P + 1);
+    end;
+  end;
   LWindows := TList<TWindow>.Create;
   try
-    for LToken in ATokens do
+    for T := 0 to High(ATokens) do
     begin
-      P := FindPrefix(AEntry.LText, LToken);
+      LToken := ATokens[T];
+      P := 0;
+      LBestScore := -1;
+      for J := 0 to High(LHits[T]) do
+      begin
+        LScore := 0;
+        for K := 0 to High(LHits) do
+          for LPos in LHits[K] do
+            if Abs(LPos - LHits[T][J]) <= LRadius then
+              Inc(LScore);
+        if LScore > LBestScore then
+        begin
+          LBestScore := LScore;
+          P := LHits[T][J];
+        end;
+      end;
       if P <= 0 then
         Continue;
       LWindow.Start := P - 1 - LHalf;
@@ -955,6 +996,48 @@ end;
 function THelpChatDocIndex.IsAvailable: Boolean;
 begin
   Result := Count > 0;
+end;
+
+function THelpChatDocIndex.UnknownShare(const AText: string): Double;
+var
+  LTokens, LDistinct: TArray<string>;
+  LEntries: TArray<TScoredEntry>;
+  LToken: string;
+  LUnknown, I: Integer;
+  LKnown: Boolean;
+begin
+  Result := 0;
+  LTokens := TokenizeStems(AText);
+  LDistinct := nil;
+  for LToken in LTokens do
+    if IndexStr(LToken, LDistinct) < 0 then
+      LDistinct := LDistinct + [LToken];
+  if Length(LDistinct) = 0 then
+    Exit;
+  FLock.Enter;
+  try
+    LEntries := VisibleEntries;
+  finally
+    FLock.Leave;
+  end;
+  if Length(LEntries) = 0 then
+    Exit;
+  LUnknown := 0;
+  for LToken in LDistinct do
+  begin
+    LKnown := False;
+    for I := 0 to High(LEntries) do
+      if (FindPrefix(LEntries[I].LTitle, LToken) > 0) or
+         (FindPrefix(LEntries[I].LKeywords, LToken) > 0) or
+         (FindPrefix(LEntries[I].LText, LToken) > 0) then
+      begin
+        LKnown := True;
+        Break;
+      end;
+    if not LKnown then
+      Inc(LUnknown);
+  end;
+  Result := LUnknown / Length(LDistinct);
 end;
 
 function THelpChatDocIndex.Search(const AQuery, AHint: string;

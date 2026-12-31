@@ -1141,19 +1141,18 @@ begin
   // every question goes in the system prompt, now, the screen and the
   // excerpts go with the question - so that the prompt cache keeps the
   // system prompt and the conversation from one question to the next.
+  LMaxRounds := Settings.Claude.ResolveMaxToolRounds;
+  // The broker describes the actions in the shape of this API, so the
+  // array goes out as it is; the other providers translate it. Decided
+  // first: with search_manual the question carries titles, not excerpts.
+  LTools := PrepareTools(AContext, LMaxRounds);
   LSystem := BuildStablePrompt(AContext, Settings);
-  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever);
+  if LTools <> '' then
+    LSystem := LSystem + sLineBreak + sLineBreak + ToolsRule;
+  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever,
+    Length(Attachments) > 0, ManualTool);
   LModel := Settings.Claude.ResolveModel;
   LAsUserText := RefusesSystemMessages(LModel);
-  LMaxRounds := Settings.Claude.ResolveMaxToolRounds;
-  LTools := '';
-  if OffersActions(LMaxRounds) then
-  begin
-    // The broker describes the actions in the shape of this API, so the
-    // array goes out as it is; the other providers translate it.
-    LTools := Actions.ToolsJson;
-    LSystem := LSystem + sLineBreak + sLineBreak + HELPCHAT_CLAUDE_ACTIONS_RULE;
-  end;
   CheckCancelled(ACancel);
 
   LText := TStringBuilder.Create;

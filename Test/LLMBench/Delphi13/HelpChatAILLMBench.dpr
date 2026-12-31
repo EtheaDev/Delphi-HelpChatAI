@@ -29,6 +29,7 @@ uses
 //   --out   where the report goes (default: Test\LLMBench\results\llm-bench-<stamp>.md)
 //   --ollama=http://host:11434  the Ollama of the local models (default localhost)
 //   --nocache  Claude.PromptCaching off, to compare the tokens with a run that has it
+//   --grounding=always|onDemand  GroundingMode of every target (default: the library's)
 //
 // HelpChatAILLMBench --terms=embeddings\questions.json [--only=...] [--ollama=URL]
 //   the request of TranslateSearch through the providers of the library, for the
@@ -55,7 +56,8 @@ uses
 
 var
   LRunner: TBenchRunner;
-  LRoot, LOut, LArg, LRetrieval, LRanking, LSuite, LJudge, LRejudge, LOllama, LTermsFile: string;
+  LRoot, LOut, LArg, LRetrieval, LRanking, LSuite, LJudge, LRejudge, LOllama, LTermsFile,
+    LGrounding: string;
   LNoCache: Boolean;
   LOnly: TArray<string>;
   I: Integer;
@@ -83,6 +85,8 @@ begin
         LSuite := LArg.Substring(8)
       else if SameText(LArg, '--nocache') then
         LNoCache := True
+      else if LArg.StartsWith('--grounding=', True) then
+        LGrounding := LArg.Substring(12)
       else if LArg.StartsWith('--ollama=', True) then
       begin
         // The server, with or without the /v1 of the OpenAI-compatible API.
@@ -133,6 +137,7 @@ begin
       if LOllama <> '' then
         LRunner.OllamaBaseUrl := LOllama;
       LRunner.NoCache := LNoCache;
+      LRunner.Grounding := LGrounding;
       LRunner.KeepConversation := SameText(LSuite, 'conversation');
       LRunner.AddDefaultTargets;
       if SameText(LSuite, 'expertise') then

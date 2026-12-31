@@ -122,6 +122,9 @@ type
     /// <summary>The layout of the panel that asked (<c>PanelTemplateFile</c>),
     /// empty for the built-in one: <c>/check</c> says what it lacks.</summary>
     PanelTemplate: string;
+    /// <summary>The model the session picked (a remote server); empty = the
+    /// engine's. <c>/who</c> and <c>/prompt</c> describe it.</summary>
+    ModelName: string;
   end;
 
 const
@@ -404,11 +407,16 @@ begin
       Exit(LMessages[I].Content);
 end;
 
-function AnswerWho(const AEngine: THelpChatEngine; const ALang: THelpChatLanguage): string;
+function AnswerWho(const AEngine: THelpChatEngine; const ALang: THelpChatLanguage;
+  const AModelName: string): string;
 var
-  LInfo: THelpChatModelInfo;
+  LInfo, LItem: THelpChatModelInfo;
 begin
   LInfo := AEngine.ActiveModelInfo;
+  if AModelName <> '' then
+    for LItem in AEngine.Models do
+      if SameText(LItem.Name, AModelName) then
+        LInfo := LItem;
   Result := '<p><b>' + Esc(LInfo.Name) + '</b>';
   if LInfo.Model <> '' then
     Result := Result + ' &middot; ' + Esc(LInfo.Model);
@@ -595,13 +603,15 @@ begin
   Result := HelpChatTextToHtml(HelpChatIssuesToText(LIssues));
 end;
 
-function AnswerPrompt(const AEngine: THelpChatEngine; const ARequest: THelpChatCommandRequest): string;
+function AnswerPromptWith(const AEngine: THelpChatEngine; const ASettings: THelpChatSettings;
+  const ARequest: THelpChatCommandRequest): string;
 var
   LHistory: TArray<THelpChatMessage>;
   LPrompt, LContext, LTerms, LTermsQuestion: string;
   LClass: THelpChatProviderClass;
   LRetriever: IHelpChatRetriever;
   LTranslated: THelpChatTranslatedRetriever;
+  LManual: Boolean;
 begin
   LHistory := AEngine.Messages(ARequest.ConversationKey);
   if LastQuestion(AEngine, ARequest.ConversationKey) = '' then
@@ -625,19 +635,26 @@ begin
   // Rebuilt the way the provider builds it, for the last question and the
   // screen of now: the excerpts the retriever picks are the same. A provider
   // that splits it sends two texts, and both are shown, in their order.
-  LClass := THelpChatProviderRegistry.FindProviderClass(AEngine.Settings.Provider);
+  LClass := THelpChatProviderRegistry.FindProviderClass(ASettings.Provider);
   LContext := '';
+  // The providers that split the prompt are the ones that declare tools,
+  // search_manual among them when the manual is read on demand.
+  LManual := Assigned(LClass) and LClass.SplitsPrompt and
+    THelpChatProviderBase.OffersManualTool(ASettings, LRetriever, ActionsOf(AEngine, ARequest),
+      ASettings.ActiveModel.ResolveMaxToolRounds);
   if Assigned(LClass) and LClass.SplitsPrompt then
   begin
-    LPrompt := THelpChatProviderBase.BuildStablePrompt(ARequest.Context, AEngine.Settings);
+    LPrompt := THelpChatProviderBase.BuildStablePrompt(ARequest.Context, ASettings);
     LContext := THelpChatProviderBase.BuildQuestionContext(LHistory, ARequest.Context,
-      AEngine.Settings, LRetriever);
+      ASettings, LRetriever, AEngine.Attachments.Count(ARequest.ConversationKey) > 0, LManual);
   end
   else
     LPrompt := THelpChatProviderBase.BuildSystemPrompt(LHistory, ARequest.Context,
-      AEngine.Settings, LRetriever);
+      ASettings, LRetriever, AEngine.Attachments.Count(ARequest.ConversationKey) > 0);
   if Assigned(ActionsOf(AEngine, ARequest)) and ActionsOf(AEngine, ARequest).HasActions then
     LPrompt := LPrompt + sLineBreak + sLineBreak + HELPCHAT_MODEL_ACTIONS_RULE;
+  if LManual then
+    LPrompt := LPrompt + sLineBreak + sLineBreak + THelpChatProviderBase.ManualToolRuleOf(ASettings);
   // Each part under a line that says what it is: a provider that splits
   // sends two texts, which read as one when shown one under the other.
   if Assigned(LClass) and LClass.SplitsPrompt then
@@ -650,6 +667,24 @@ begin
       '<pre class="hc-chat-prompt">' + Esc(LContext) + '</pre>';
   if LTerms <> '' then
     Result := Result + Line(Format(HelpChatMsg(hcmCmdSearchTerms, ARequest.Language), [LTerms]));
+end;
+
+function AnswerPrompt(const AEngine: THelpChatEngine; const ARequest: THelpChatCommandRequest): string;
+var
+  LSettings: THelpChatSettings;
+begin
+  // The settings a question of this session would be answered with: the
+  // engine's, with the model and the language the session picked.
+  LSettings := THelpChatSettings.Create;
+  try
+    LSettings.Assign(AEngine.Settings);
+    if ARequest.ModelName <> '' then
+      LSettings.ApplyModel(ARequest.ModelName);
+    LSettings.Language := ARequest.Language;
+    Result := AnswerPromptWith(AEngine, LSettings, ARequest);
+  finally
+    LSettings.Free;
+  end;
 end;
 
 /// <summary>"name k=v k2="v with spaces"" -> the action and its arguments as
@@ -781,7 +816,7 @@ begin
       Result := Heading(ARequest);
     case ARequest.Command of
       hccHelp: Result := Result + AnswerHelp(ARequest);
-      hccWho: Result := Result + AnswerWho(AEngine, ARequest.Language);
+      hccWho: Result := Result + AnswerWho(AEngine, ARequest.Language, ARequest.ModelName);
       hccSearch: Result := Result + AnswerSearch(AEngine, ARequest);
       hccPages: Result := Result + AnswerPages(AEngine, ARequest.Language);
       hccContext: Result := Result + AnswerContext(ARequest);

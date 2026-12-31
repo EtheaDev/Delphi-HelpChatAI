@@ -66,12 +66,14 @@ uses
   System.Classes,
   System.SyncObjs,
   HelpChatAI.Types,
+  HelpChatAI.Messages,
   HelpChatAI.Theme,
   HelpChatAI.Settings,
   HelpChatAI.Log,
   HelpChatAI.Engine,
   HelpChatAI.Commands,
   HelpChatAI.Actions,
+  HelpChatAI.ChatHistory,
   HelpChatAI.Transport,
   HelpChatAI.Server.HostChannel;
 
@@ -98,6 +100,7 @@ type
     FUserToken: string;
     FProfile: string;
     FServerProfile: string;
+    FLanguage: THelpChatLanguage;
     FTimeoutMs: Integer;
     FUseHostChannel: Boolean;
     FLock: TCriticalSection;
@@ -150,6 +153,15 @@ type
     /// keeps a dead token. True when the server took the call; raises what
     /// <c>Post</c> and <c>OpenSession</c> raise.</summary>
     function SessionCall(const APath, ABody: string): Boolean;
+    /// <summary>The same, with the status and the body of the answer: a GET
+    /// when AGet. The session is opened first when there is none. With
+    /// <c>ARaw</c> the bytes are the body instead of the form.</summary>
+    function SessionRequest(const AGet: Boolean; const APath, ABody: string;
+      out AResponse: string; const ARaw: TBytes = nil): Integer;
+    /// <summary>The answer of one of the endpoints of the chats, read:
+    /// True for a 200, with the title of the open chat when the answer is
+    /// the list.</summary>
+    function ChatCall(const APath, ABody: string; out ATitle: string): Boolean;
     /// <summary>Starts the transport and opens the session when there is
     /// none. Raises <c>EHelpChatError</c> like <c>OpenSession</c>.</summary>
     procedure EnsureSession;
@@ -187,6 +199,11 @@ type
     /// posts how it went.</summary>
     procedure WakeActions;
     procedure StopActions;
+    /// <summary>The page says the server keeps a document it asked to save
+    /// as PDF: taken (<c>GET /api/pdf/pending</c>) and handed to the
+    /// handler of <c>SetOnPdfRequest</c>, on the main thread. Never
+    /// raises.</summary>
+    procedure TakePdf;
     procedure Log(const ALevel: THelpChatLogLevel; const ASeverity: THelpChatLogSeverity;
       const AText: string);
   public
@@ -274,12 +291,61 @@ type
     /// thread. With no channel (disabled, or the port could not be bound) it
     /// is kept and never called.</summary>
     procedure SetOnUiCommand(const AHandler: THelpChatUiCommandEvent);
-    /// <summary>Kept and never called: the server answers 501 to
-    /// <c>/api/pdf</c>, since the document would be built where there is no
-    /// screen to save it from.</summary>
+    /// <summary>Called with the documents the page asks to save as PDF: the
+    /// server builds one and keeps it, the page tells the host channel, and
+    /// the transport takes it from the server. With no host channel the
+    /// session does not say it prints, and the server answers 501.</summary>
     procedure SetOnPdfRequest(const AHandler: THelpChatPdfRequestEvent);
     procedure SetContextSource(const ASource: THelpChatContextSource);
 
+    /// <summary>The models the session may switch between, as the server
+    /// offers them (<c>GET /api/assistants</c>), the one in use for this
+    /// session with <c>Active</c>; nothing when the server cannot be asked.
+    /// Opens the session when there is none, and never raises.</summary>
+    function Models: TArray<THelpChatModelInfo>;
+    /// <summary>Switches the model of this session
+    /// (<c>POST /api/assistant/select</c>): the server remembers it for the
+    /// user. False when the server refuses (a name it does not offer) or
+    /// cannot be asked; never raises.</summary>
+    function SelectModel(const AName: string): Boolean;
+    /// <summary>Switches the language of this session
+    /// (<c>POST /api/language/select</c>); False when the server does not
+    /// offer it or cannot be asked. Never raises. The page has to be loaded
+    /// again to show it.</summary>
+    function SelectLanguage(const ALanguage: THelpChatLanguage): Boolean;
+    /// <summary>The chats the server keeps for the user of this session
+    /// (<c>GET /api/chats</c>), the most recent first, and the title of the
+    /// open one in <c>ATitle</c>. False when the server keeps none (405: an
+    /// anonymous session, no persistence) or cannot be asked; never
+    /// raises.</summary>
+    function Chats(out AItems: TArray<THelpChatChatInfo>; out ATitle: string): Boolean;
+    /// <summary>Brings back a chat (<c>POST /api/chats/open</c>); deletes one
+    /// (<c>/api/chats/delete</c>); pins or unpins one (<c>/api/chats/pin</c>);
+    /// renames the open one (<c>/api/chats/rename</c>). <c>ATitle</c> is the
+    /// title of the open chat afterwards. False when the server refuses or
+    /// cannot be asked; never raise.</summary>
+    function OpenChat(const AId: string; out ATitle: string): Boolean;
+    function DeleteChat(const AId: string; out ATitle: string): Boolean;
+    function PinChat(const AId: string; const APinned: Boolean; out ATitle: string): Boolean;
+    function RenameChat(const AName: string; out ATitle: string): Boolean;
+    /// <summary>Attaches a file to the conversation of the session
+    /// (<c>POST /api/attach</c>, the bytes as the body). False with the
+    /// sentence of the server in <c>AError</c> when it refuses it (attachments
+    /// off there, a type no model reads, too large), with the file name when
+    /// the file is not there, with the error of the call when the server
+    /// cannot be asked; never raises.</summary>
+    function AttachFile(const AFileName: string; out AError: string): Boolean;
+    /// <summary>The answer of a command of the engine as the session runs it
+    /// (<c>POST /api/command</c>), as plain text; empty when the session does
+    /// not enable it, the server cannot be asked, or the command is one the
+    /// page answers by itself. Never raises.</summary>
+    function ExplainCommand(const ACommand: THelpChatCommand; const AArgs: string): string;
+    /// <summary>The language of the session as the server renders its page:
+    /// what <c>POST /session</c> answered (the one the user picked last, else
+    /// the server's), then every switch - from code or from the page, which
+    /// tells the host channel. <c>hclAuto</c> before the first
+    /// session.</summary>
+    property Language: THelpChatLanguage read FLanguage;
     /// <summary>True once a conversation is open on the server. It says what
     /// this side believes: a session the server expired or lost in a restart
     /// counts here until the next call finds out - <c>GetPanelUrl</c> checks
@@ -324,7 +390,9 @@ uses
   System.NetConsts,
   System.Net.HttpClient,
   System.Net.URLClient,
-  HelpChatAI.Messages,
+  System.IOUtils,
+  System.NetEncoding,
+  HelpChatAI.Html,
   HelpChatAI.Panel;
 
 function HelpChatFormEncode(const AValue: string): string;
@@ -372,10 +440,10 @@ end;
 /// the two secrets would go to whatever address the answer names. Raises
 /// what the HTTP client raises.</summary>
 function RemoteCall(const AGet: Boolean; const AUrl, AAppKey, AToken, ABody: string;
-  const ATimeoutMs: Integer; out AResponse: string): Integer;
+  const ATimeoutMs: Integer; out AResponse: string; const ARaw: TBytes = nil): Integer;
 var
   LClient: THTTPClient;
-  LBody: TStringStream;
+  LBody: TStream;
   LResponse: IHTTPResponse;
 begin
   AResponse := '';
@@ -394,8 +462,17 @@ begin
       LResponse := LClient.Get(AUrl)
     else
     begin
-      LClient.ContentType := 'application/x-www-form-urlencoded';
-      LBody := TStringStream.Create(ABody, TEncoding.UTF8);
+      // The bytes of a file go as the whole body, as the page sends them.
+      if Assigned(ARaw) then
+      begin
+        LClient.ContentType := 'application/octet-stream';
+        LBody := TBytesStream.Create(ARaw);
+      end
+      else
+      begin
+        LClient.ContentType := 'application/x-www-form-urlencoded';
+        LBody := TStringStream.Create(ABody, TEncoding.UTF8);
+      end;
       try
         LResponse := LClient.Post(AUrl, LBody);
       finally
@@ -675,9 +752,12 @@ begin
     '&assistantName=' + HelpChatFormEncode(FAssistantName) +
     '&assistantIcon=' + HelpChatFormEncode(FAssistantIcon) +
     '&panelTemplate=' + HelpChatFormEncode(FPanelTemplate);
+  // With a channel the page can tell this transport that a document is
+  // waiting on the server: the client prints it (TakePdf).
   if Assigned(FChannel) and FChannel.IsActive then
     LBody := LBody + '&uiBase=' + HelpChatFormEncode(FChannel.GetOrigin) +
-      '&uiToken=' + HelpChatFormEncode(FChannel.Token);
+      '&uiToken=' + HelpChatFormEncode(FChannel.Token) +
+      '&' + HELPCHAT_SESSION_FIELD_PDF + '=1';
 
   try
     LStatus := Post(HELPCHAT_SESSION_PATH, LBody, LResponse);
@@ -717,6 +797,8 @@ begin
     FPollIntervalMs := LRoot.GetValue<Integer>('pollMs', HELPCHAT_DEF_POLL_MS);
     FMaxPolls := LRoot.GetValue<Integer>('maxPolls', HELPCHAT_DEF_MAX_POLLS);
     FServerProfile := LRoot.GetValue<string>('profile', '');
+    if not HelpChatLanguageFromCode(LRoot.GetValue<string>('lang', ''), FLanguage) then
+      FLanguage := hclAuto;
   finally
     LValue.Free;
   end;
@@ -753,6 +835,265 @@ begin
   Result := (LStatus >= 200) and (LStatus < 300);
   if Result then
     FLastContact := Now;
+end;
+
+function THelpChatRemoteTransport.SessionRequest(const AGet: Boolean;
+  const APath, ABody: string; out AResponse: string; const ARaw: TBytes): Integer;
+begin
+  EnsureSession;
+  Result := RemoteCall(AGet, FBaseUrl + APath, FAppKey, FToken, ABody, FTimeoutMs, AResponse,
+    ARaw);
+  if (Result = 403) and (FToken <> '') then
+  begin
+    Log(llInfo, lsWarning, 'The server no longer knows the session (403): opening a new one');
+    FToken := '';
+    FSessionId := '';
+    OpenSession;
+    Result := RemoteCall(AGet, FBaseUrl + APath, FAppKey, FToken, ABody, FTimeoutMs, AResponse,
+      ARaw);
+  end;
+  if (Result >= 200) and (Result < 300) then
+    FLastContact := Now;
+end;
+
+function THelpChatRemoteTransport.Models: TArray<THelpChatModelInfo>;
+var
+  LResponse: string;
+  LValue, LItem: TJSONValue;
+  LItems: TJSONArray;
+  LInfo: THelpChatModelInfo;
+begin
+  Result := nil;
+  try
+    if SessionRequest(True, HELPCHAT_API_ASSISTANTS, '', LResponse) <> 200 then
+      Exit;
+    LValue := TJSONObject.ParseJSONValue(LResponse);
+    try
+      if not (LValue is TJSONObject) or
+         not (TJSONObject(LValue).GetValue('items') is TJSONArray) then
+        Exit;
+      LItems := TJSONArray(TJSONObject(LValue).GetValue('items'));
+      for LItem in LItems do
+        if LItem is TJSONObject then
+        begin
+          LInfo := Default(THelpChatModelInfo);
+          LInfo.Name := LItem.GetValue<string>('name', '');
+          LInfo.Provider := LItem.GetValue<string>('provider', '');
+          LInfo.Model := LItem.GetValue<string>('model', '');
+          LInfo.Icon := LItem.GetValue<string>('icon', '');
+          LInfo.Active := LItem.GetValue<Boolean>('active', False);
+          Result := Result + [LInfo];
+        end;
+    finally
+      LValue.Free;
+    end;
+  except
+    on E: Exception do
+      Log(llInfo, lsWarning, 'The models of the server were not read: ' + E.Message);
+  end;
+end;
+
+function THelpChatRemoteTransport.SelectModel(const AName: string): Boolean;
+var
+  LResponse: string;
+begin
+  try
+    Result := SessionRequest(False, HELPCHAT_API_ASSISTANT_SELECT,
+      'name=' + HelpChatFormEncode(AName), LResponse) = 200;
+  except
+    on E: Exception do
+    begin
+      Log(llInfo, lsWarning, 'The model was not switched: ' + E.Message);
+      Result := False;
+    end;
+  end;
+end;
+
+function THelpChatRemoteTransport.SelectLanguage(const ALanguage: THelpChatLanguage): Boolean;
+var
+  LResponse: string;
+begin
+  try
+    Result := SessionRequest(False, HELPCHAT_API_LANGUAGE_SELECT,
+      'code=' + HelpChatFormEncode(HelpChatLanguageCode(ALanguage)), LResponse) = 200;
+    if Result then
+      FLanguage := ALanguage;
+  except
+    on E: Exception do
+    begin
+      Log(llInfo, lsWarning, 'The language was not switched: ' + E.Message);
+      Result := False;
+    end;
+  end;
+end;
+
+function THelpChatRemoteTransport.Chats(out AItems: TArray<THelpChatChatInfo>;
+  out ATitle: string): Boolean;
+var
+  LResponse: string;
+  LValue, LItem: TJSONValue;
+  LInfo: THelpChatChatInfo;
+  LDate: TDateTime;
+begin
+  AItems := nil;
+  ATitle := '';
+  Result := False;
+  try
+    if SessionRequest(True, HELPCHAT_API_CHATS, '', LResponse) <> 200 then
+      Exit;
+    LValue := TJSONObject.ParseJSONValue(LResponse);
+    try
+      if not (LValue is TJSONObject) then
+        Exit;
+      ATitle := TJSONObject(LValue).GetValue<string>('title', '');
+      if TJSONObject(LValue).GetValue('items') is TJSONArray then
+        for LItem in TJSONArray(TJSONObject(LValue).GetValue('items')) do
+          if LItem is TJSONObject then
+          begin
+            LInfo := Default(THelpChatChatInfo);
+            LInfo.Id := LItem.GetValue<string>('id', '');
+            LInfo.Title := LItem.GetValue<string>('title', '');
+            if TryISO8601ToDate(LItem.GetValue<string>('updated', ''), LDate, False) then
+              LInfo.Updated := LDate;
+            LInfo.Pinned := LItem.GetValue<Boolean>('pinned', False);
+            LInfo.Current := LItem.GetValue<Boolean>('current', False);
+            AItems := AItems + [LInfo];
+          end;
+      Result := True;
+    finally
+      LValue.Free;
+    end;
+  except
+    on E: Exception do
+      Log(llInfo, lsWarning, 'The chats of the server were not read: ' + E.Message);
+  end;
+end;
+
+function THelpChatRemoteTransport.ChatCall(const APath, ABody: string;
+  out ATitle: string): Boolean;
+var
+  LResponse: string;
+  LValue: TJSONValue;
+  LItems: TArray<THelpChatChatInfo>;
+begin
+  ATitle := '';
+  try
+    Result := SessionRequest(False, APath, ABody, LResponse) = 200;
+  except
+    on E: Exception do
+    begin
+      Log(llInfo, lsWarning, 'The chats of the server were not changed: ' + E.Message);
+      Exit(False);
+    end;
+  end;
+  if not Result then
+    Exit;
+  // The list comes back with every call but the opening, which answers the
+  // conversation: then the title is asked.
+  LValue := TJSONObject.ParseJSONValue(LResponse);
+  try
+    if LValue is TJSONObject then
+    begin
+      ATitle := TJSONObject(LValue).GetValue<string>('title', '');
+      Exit;
+    end;
+  finally
+    LValue.Free;
+  end;
+  Chats(LItems, ATitle);
+end;
+
+function THelpChatRemoteTransport.OpenChat(const AId: string; out ATitle: string): Boolean;
+begin
+  Result := ChatCall(HELPCHAT_API_CHATS_OPEN, 'id=' + HelpChatFormEncode(AId), ATitle);
+end;
+
+function THelpChatRemoteTransport.DeleteChat(const AId: string; out ATitle: string): Boolean;
+begin
+  Result := ChatCall(HELPCHAT_API_CHATS_DELETE, 'id=' + HelpChatFormEncode(AId), ATitle);
+end;
+
+function THelpChatRemoteTransport.PinChat(const AId: string; const APinned: Boolean;
+  out ATitle: string): Boolean;
+const
+  PINNED: array[Boolean] of string = ('0', '1');
+begin
+  Result := ChatCall(HELPCHAT_API_CHATS_PIN, 'id=' + HelpChatFormEncode(AId) +
+    '&pinned=' + PINNED[APinned], ATitle);
+end;
+
+function THelpChatRemoteTransport.RenameChat(const AName: string; out ATitle: string): Boolean;
+begin
+  Result := ChatCall(HELPCHAT_API_CHATS_RENAME, 'name=' + HelpChatFormEncode(AName), ATitle);
+end;
+
+function THelpChatRemoteTransport.AttachFile(const AFileName: string;
+  out AError: string): Boolean;
+var
+  LResponse: string;
+  LValue: TJSONValue;
+  LStatus: Integer;
+begin
+  Result := False;
+  AError := '';
+  if not TFile.Exists(AFileName) then
+  begin
+    AError := AFileName;
+    Exit;
+  end;
+  try
+    // The name in the query string, percent-encoded, as the page sends it.
+    LStatus := SessionRequest(False, HELPCHAT_API_ATTACH + '?' + HELPCHAT_ATTACH_NAME_QUERY +
+      '=' + TNetEncoding.URL.Encode(TPath.GetFileName(AFileName)), '', LResponse,
+      TFile.ReadAllBytes(AFileName));
+  except
+    on E: Exception do
+    begin
+      AError := E.Message;
+      Log(llInfo, lsWarning, 'The file was not attached: ' + E.Message);
+      Exit;
+    end;
+  end;
+  LValue := TJSONObject.ParseJSONValue(LResponse);
+  try
+    if (LStatus = 200) and (LValue is TJSONObject) then
+    begin
+      AError := TJSONObject(LValue).GetValue<string>('error', '');
+      Result := AError = '';
+    end
+    else
+      AError := Format('HTTP %d', [LStatus]);
+  finally
+    LValue.Free;
+  end;
+end;
+
+function THelpChatRemoteTransport.ExplainCommand(const ACommand: THelpChatCommand;
+  const AArgs: string): string;
+var
+  LResponse: string;
+  LValue: TJSONValue;
+begin
+  Result := '';
+  try
+    if SessionRequest(False, HELPCHAT_API_COMMAND, 'name=' +
+         HelpChatFormEncode(HelpChatCommandName(ACommand)) + '&args=' +
+         HelpChatFormEncode(AArgs), LResponse) <> 200 then
+      Exit;
+  except
+    on E: Exception do
+    begin
+      Log(llInfo, lsWarning, 'The command was not run on the server: ' + E.Message);
+      Exit;
+    end;
+  end;
+  LValue := TJSONObject.ParseJSONValue(LResponse);
+  try
+    if LValue is TJSONObject then
+      Result := HelpChatCommandHtmlToText(TJSONObject(LValue).GetValue<string>('html', ''));
+  finally
+    LValue.Free;
+  end;
 end;
 
 procedure THelpChatRemoteTransport.EndSession;
@@ -1170,9 +1511,35 @@ end;
 
 procedure THelpChatRemoteTransport.SetOnPdfRequest(const AHandler: THelpChatPdfRequestEvent);
 begin
-  // Kept, and never called: the document would be built by the server, and
-  // the host channel carries commands, not documents. This is local for now.
   FOnPdfRequest := AHandler;
+end;
+
+procedure THelpChatRemoteTransport.TakePdf;
+var
+  LHandler: THelpChatPdfRequestEvent;
+  LResponse: string;
+  LDoc: THelpChatPrintableDoc;
+begin
+  LHandler := FOnPdfRequest;
+  if not Assigned(LHandler) or not HasSession then
+    Exit;
+  try
+    if (SessionRequest(True, HELPCHAT_API_PDF_PENDING, '', LResponse) <> 200) or
+       not THelpChatPrintableDoc.FromJson(LResponse, LDoc) then
+    begin
+      Log(llInfo, lsWarning, 'The server had no document to print');
+      Exit;
+    end;
+  except
+    on E: Exception do
+    begin
+      Log(llInfo, lsWarning, 'The document to print was not read: ' + E.Message);
+      Exit;
+    end;
+  end;
+  // On the main thread, where the channel delivers: the WebView2 that writes
+  // the PDF belongs to it.
+  LHandler(LDoc);
 end;
 
 procedure THelpChatRemoteTransport.SetOnUiCommand(const AHandler: THelpChatUiCommandEvent);
@@ -1197,8 +1564,18 @@ begin
     WakeActions;
     Exit;
   end;
+  if ACommand = HELPCHAT_UI_PDF then
+  begin
+    TakePdf;
+    Exit;
+  end;
   if ACommand = HELPCHAT_UI_RELOAD then
     FLastContact := 0;
+  // The page switched the language of the session.
+  if ACommand.StartsWith(HELPCHAT_UI_LANGUAGE + HELPCHAT_UI_ARG_SEPARATOR) and
+     not HelpChatLanguageFromCode(ACommand.Substring(Length(HELPCHAT_UI_LANGUAGE) + 1),
+       FLanguage) then
+    FLanguage := hclAuto;
   LHandler := FOnUiCommand;
   if Assigned(LHandler) then
     LHandler(ACommand);

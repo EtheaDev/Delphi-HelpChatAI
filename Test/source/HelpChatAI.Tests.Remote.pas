@@ -96,11 +96,16 @@ type
     [Test] procedure Profiles_WithoutAHandler_TheDefaultAnswersAll;
     [Test] procedure Profiles_TheSameUser_HasOneConversationPerProfile;
     [Test] procedure Disk_Chats_ArePerUser;
+    [Test] procedure Disk_ModelAndLanguage_ArePerUserAndRemembered;
+    [Test] procedure Transport_ModelAndLanguage_FromCode;
     [Test] procedure Transport_SendsTheProfile;
     [Test] procedure Relay_KeepsOfADeclarationOnlyWhatAnActionIs;
     [Test] procedure Relay_ACallWaitsForTheClient;
     [Test] procedure ClientActions_TheEndpointsOfAServer;
     [Test] procedure ClientActions_AModelOnTheServer_RunsAnActionOfTheClient;
+    [Test] procedure Pdf_TheServerKeepsTheDocument_ForAClientThatPrints;
+    [Test] procedure Transport_PrintsTheDocumentThePageAskedFor;
+    [Test] procedure Transport_ChatsAttachmentsAndCommands_FromCode;
   end;
 
 implementation
@@ -112,6 +117,9 @@ uses
   System.JSON,
   System.RegularExpressions,
   HelpChatAI.Messages,
+  HelpChatAI.Html,
+  HelpChatAI.ChatHistory,
+  HelpChatAI.Commands,
   HelpChatAI.Panel,
   HelpChatAI.Theme,
   HelpChatAI.Server.HostChannel,
@@ -694,6 +702,77 @@ begin
   Assert.AreEqual(0, ItemCount(Chats(OpenSession('zoe'))));
 end;
 
+procedure TRemoteTests.Disk_ModelAndLanguage_ArePerUserAndRemembered;
+
+  function Active(const APath, AToken: string): string;
+  var
+    LValue: TJSONValue;
+  begin
+    LValue := TJSONObject.ParseJSONValue(Get(APath, AToken).ContentAsString(TEncoding.UTF8));
+    try
+      Assert.IsTrue(TJSONObject(LValue).GetValue<Boolean>('canSelect'), APath + ' may be switched');
+      Result := TJSONObject(LValue).GetValue<string>('active');
+    finally
+      LValue.Free;
+    end;
+  end;
+
+var
+  LAnn, LBob, LAnonymous: string;
+begin
+  with FSettings.Models.Add do
+  begin
+    Name := 'Echo';
+    Provider := TEST_PROVIDER_ECHO;
+  end;
+  with FSettings.Models.Add do
+  begin
+    Name := 'Context';
+    Provider := TEST_PROVIDER_CONTEXT;
+  end;
+  FSettings.Languages := [hclEnglish, hclItalian];
+  StartServer(hssDisk);
+  LAnn := OpenSession('ann');
+  LBob := OpenSession('bob');
+  Assert.AreEqual('Echo', Active(HELPCHAT_API_ASSISTANTS, LAnn));
+
+  // Ann switches: her session does, the engine and Bob do not.
+  Assert.AreEqual(200, Post(HELPCHAT_API_ASSISTANT_SELECT, 'name=Context', LAnn).StatusCode);
+  Assert.AreEqual('Context', Active(HELPCHAT_API_ASSISTANTS, LAnn));
+  Assert.AreEqual('Echo', Active(HELPCHAT_API_ASSISTANTS, LBob));
+  Assert.AreEqual(TEST_PROVIDER_ECHO, FSettings.Provider, 'the engine is everybody''s');
+  Assert.Contains(Ask(LAnn, 'hello'), 'ctx:');
+  Assert.Contains(Ask(LBob, 'hello'), 'echo:hello');
+  Assert.AreEqual(404, Post(HELPCHAT_API_ASSISTANT_SELECT, 'name=Nobody', LAnn).StatusCode);
+  Assert.AreEqual('Context', Active(HELPCHAT_API_ASSISTANTS, LAnn), 'an unknown name changes nothing');
+
+  Assert.AreEqual(200, Post(HELPCHAT_API_LANGUAGE_SELECT, 'code=it', LAnn).StatusCode);
+  Assert.AreEqual('it', Active(HELPCHAT_API_LANGUAGES, LAnn));
+  Assert.AreEqual('en', Active(HELPCHAT_API_LANGUAGES, LBob));
+  Assert.Contains(FClient.Get(Url('/?' + HELPCHAT_TOKEN_QUERY + '=' + LAnn)).ContentAsString(
+    TEncoding.UTF8), '"lang":"it"', 'her page is Italian');
+  Assert.Contains(FClient.Get(Url('/?' + HELPCHAT_TOKEN_QUERY + '=' + LBob)).ContentAsString(
+    TEncoding.UTF8), '"lang":"en"');
+  Assert.AreEqual(Ord(hclEnglish), Ord(FSettings.Language));
+  Assert.AreEqual(404, Post(HELPCHAT_API_LANGUAGE_SELECT, 'code=fr', LAnn).StatusCode, 'not offered');
+  Assert.AreEqual('it', Active(HELPCHAT_API_LANGUAGES, LAnn));
+
+  // An anonymous session may choose too, for as long as it lasts.
+  LAnonymous := OpenSession('');
+  Assert.AreEqual(200, Post(HELPCHAT_API_LANGUAGE_SELECT, 'code=it', LAnonymous).StatusCode);
+  Assert.AreEqual('en', Active(HELPCHAT_API_LANGUAGES, OpenSession('')), 'nobody to remember it for');
+
+  // Another server on the same folder: Ann finds her choice, Bob the defaults.
+  StopServer;
+  FEngine.Free;
+  FEngine := THelpChatEngine.Create(FSettings);
+  StartServer(hssDisk);
+  LAnn := OpenSession('ann');
+  Assert.AreEqual('Context', Active(HELPCHAT_API_ASSISTANTS, LAnn));
+  Assert.AreEqual('it', Active(HELPCHAT_API_LANGUAGES, LAnn));
+  Assert.AreEqual('Echo', Active(HELPCHAT_API_ASSISTANTS, OpenSession('bob')));
+end;
+
 procedure TRemoteTests.KeyToFileName_IsSafeAndStable;
 var
   LName: string;
@@ -824,6 +903,254 @@ begin
   end;
   Assert.IsFalse(LTransport.IsActive);
   Assert.AreEqual(0, FServer.SessionCount, 'the session is closed, not left to expire');
+end;
+
+procedure TRemoteTests.Pdf_TheServerKeepsTheDocument_ForAClientThatPrints;
+const
+  CONVERSATION = HELPCHAT_FIELD_PDF_KIND + '=' + HELPCHAT_PDF_KIND_CONVERSATION;
+var
+  LToken: string;
+  LResponse: IHTTPResponse;
+  LDoc: THelpChatPrintableDoc;
+begin
+  StartServer;
+  // A client of before 2.7 says nothing: nobody can print, as it always was.
+  LToken := OpenSession('');
+  Ask(LToken, 'hello');
+  Assert.AreEqual(501, Integer(Post(HELPCHAT_API_PDF, CONVERSATION, LToken).StatusCode));
+  // Saying it prints is not enough without a host channel: the page would
+  // have nobody to tell.
+  LToken := OpenSession('', TEST_APP_KEY, '&' + HELPCHAT_SESSION_FIELD_PDF + '=1');
+  Ask(LToken, 'hello');
+  Assert.AreEqual(501, Integer(Post(HELPCHAT_API_PDF, CONVERSATION, LToken).StatusCode));
+
+  LToken := OpenSession('', TEST_APP_KEY, '&uiBase=http://127.0.0.1:1&uiToken=t&' +
+    HELPCHAT_SESSION_FIELD_PDF + '=1');
+  Assert.AreEqual(404, Integer(Post(HELPCHAT_API_PDF, CONVERSATION, LToken).StatusCode),
+    'nothing said yet: nothing to print');
+  Assert.AreEqual(404, Integer(Get(HELPCHAT_API_PDF_PENDING, LToken).StatusCode),
+    'and nothing kept');
+  Ask(LToken, 'hello');
+  Assert.AreEqual(200, Integer(Post(HELPCHAT_API_PDF, CONVERSATION, LToken).StatusCode));
+  LResponse := Get(HELPCHAT_API_PDF_PENDING, LToken);
+  Assert.AreEqual(200, Integer(LResponse.StatusCode));
+  Assert.IsTrue(THelpChatPrintableDoc.FromJson(LResponse.ContentAsString(TEncoding.UTF8), LDoc));
+  Assert.Contains(LDoc.BodyHtml, 'hc-doc-turn-user', 'the question');
+  Assert.Contains(LDoc.BodyHtml, 'hc-doc-turn-assistant', 'the reply');
+  Assert.IsTrue(LDoc.ShowTitle, 'a conversation gets a title block');
+  Assert.AreEqual('en', LDoc.LangCode);
+  Assert.AreEqual('', LDoc.Css, 'the stylesheet is the client''s');
+  Assert.AreEqual(404, Integer(Get(HELPCHAT_API_PDF_PENDING, LToken).StatusCode),
+    'handed out once');
+end;
+
+procedure TRemoteTests.Transport_PrintsTheDocumentThePageAskedFor;
+var
+  LTransport: IHelpChatTransport;
+  LRemote: THelpChatRemoteTransport;
+  LToken: string;
+  LGot: THelpChatPrintableDoc;
+  LOnMainThread: Boolean;
+  LHeaders: TNetHeaders;
+  LBody: TStringStream;
+  I: Integer;
+begin
+  LGot := Default(THelpChatPrintableDoc);
+  LOnMainThread := False;
+  StartServer;
+  LRemote := THelpChatRemoteTransport.Create(Url(''), TEST_APP_KEY);
+  LTransport := LRemote;
+  LTransport.SetOnUiCommand(
+    procedure(const ACommand: string)
+    begin
+      Assert.Fail('the document is the transport''s, not a command: ' + ACommand);
+    end);
+  LTransport.SetOnPdfRequest(
+    procedure(const ADoc: THelpChatPrintableDoc)
+    begin
+      LGot := ADoc;
+      LOnMainThread := TThread.CurrentThread.ThreadID = MainThreadID;
+    end);
+  LTransport.Start;
+  try
+    LToken := LTransport.GetPanelUrl.Substring(LTransport.GetPanelUrl.IndexOf('=') + 1);
+    Ask(LToken, 'what is **this**');
+    // What the page does: asks the server, then tells its host.
+    Assert.AreEqual(200, Integer(Post(HELPCHAT_API_PDF, HELPCHAT_FIELD_PDF_KIND + '=' +
+      HELPCHAT_PDF_KIND_CONVERSATION, LToken).StatusCode), 'the client said it prints');
+    LBody := TStringStream.Create('', TEncoding.UTF8);
+    try
+      LHeaders := [TNetHeader.Create(HELPCHAT_TOKEN_HEADER, LRemote.HostChannel.Token)];
+      Assert.AreEqual(204, Integer(FClient.Post(LRemote.HostChannel.GetOrigin +
+        HELPCHAT_API_UI + HELPCHAT_UI_PDF, LBody, nil, LHeaders).StatusCode));
+    finally
+      LBody.Free;
+    end;
+    for I := 1 to 300 do
+    begin
+      CheckSynchronize(10);
+      if LGot.BodyHtml <> '' then
+        Break;
+    end;
+    Assert.Contains(LGot.BodyHtml, 'hc-doc-turn-user', 'the conversation of the session');
+    Assert.IsTrue(LOnMainThread, 'handed over on the main thread');
+  finally
+    LTransport.Stop;
+  end;
+end;
+
+procedure TRemoteTests.Transport_ChatsAttachmentsAndCommands_FromCode;
+var
+  LTransport: IHelpChatTransport;
+  LRemote: THelpChatRemoteTransport;
+  LToken, LTitle, LError, LFile, LFirst: string;
+  LItems: TArray<THelpChatChatInfo>;
+  LInfo: THelpChatChatInfo;
+begin
+  StartServer(hssDisk);
+  LRemote := THelpChatRemoteTransport.Create(Url(''), TEST_APP_KEY);
+  LTransport := LRemote;
+  LTransport.Start;
+  try
+    // Anonymous: nobody can come back to the chats, and there are none.
+    Assert.IsFalse(LRemote.Chats(LItems, LTitle), 'an anonymous session keeps no history');
+    LTransport.Stop;
+    LRemote.UserId := 'carl';
+    LTransport.Start;
+
+    LToken := LTransport.GetPanelUrl.Substring(LTransport.GetPanelUrl.IndexOf('=') + 1);
+    Ask(LToken, 'first');
+    Post(HELPCHAT_API_CLEAR, '', LToken);
+    Ask(LToken, 'second');
+    Assert.IsTrue(LRemote.Chats(LItems, LTitle));
+    Assert.AreEqual(2, Length(LItems));
+    Assert.AreEqual('second', LTitle, 'the open chat');
+    LFirst := '';
+    for LInfo in LItems do
+      if LInfo.Title = 'first' then
+        LFirst := LInfo.Id;
+    Assert.AreNotEqual('', LFirst);
+
+    Assert.IsTrue(LRemote.OpenChat(LFirst, LTitle));
+    Assert.AreEqual('first', LTitle, 'the title of the chat brought back');
+    Assert.IsFalse(LRemote.OpenChat('nothing', LTitle), 'a chat that is not kept');
+    Assert.IsTrue(LRemote.RenameChat('Renamed', LTitle));
+    Assert.AreEqual('Renamed', LTitle);
+    Assert.IsTrue(LRemote.PinChat('Renamed', True, LTitle));
+    Assert.IsTrue(LRemote.Chats(LItems, LTitle));
+    for LInfo in LItems do
+      if LInfo.Id = 'Renamed' then
+        Assert.IsTrue(LInfo.Pinned, 'pinned');
+    Assert.IsTrue(LRemote.DeleteChat('second', LTitle));
+    Assert.IsTrue(LRemote.Chats(LItems, LTitle));
+    Assert.AreEqual(1, Length(LItems));
+
+    // The command runs where the engine is, as plain text.
+    Assert.AreNotEqual('', LRemote.ExplainCommand(hccPages, ''));
+    Assert.AreEqual('', LRemote.ExplainCommand(hccCheck, ''),
+      'a command the session does not enable answers nothing');
+
+    // Attachments are the server's: off there, refused with its sentence.
+    LFile := TPath.Combine(FFolder, 'contract.txt');
+    TDirectory.CreateDirectory(FFolder);
+    TFile.WriteAllText(LFile, 'Customer code ZX-4471', TEncoding.UTF8);
+    Assert.IsFalse(LRemote.AttachFile(LFile, LError));
+    Assert.AreNotEqual('', LError, 'the server says why');
+    FSettings.Attachments.Enabled := True;
+    Assert.IsTrue(LRemote.AttachFile(LFile, LError), LError);
+    Assert.Contains(Get(HELPCHAT_API_ATTACHMENTS, LToken).ContentAsString(TEncoding.UTF8),
+      'contract.txt');
+    Assert.IsFalse(LRemote.AttachFile(TPath.Combine(FFolder, 'missing.txt'), LError));
+    Assert.Contains(LError, 'missing.txt', 'a file that is not there is named');
+  finally
+    LTransport.Stop;
+  end;
+end;
+
+procedure TRemoteTests.Transport_ModelAndLanguage_FromCode;
+var
+  LTransport: IHelpChatTransport;
+  LRemote: THelpChatRemoteTransport;
+  LModels: TArray<THelpChatModelInfo>;
+  LHeaders: TNetHeaders;
+  LBody: TStringStream;
+  I: Integer;
+
+  function ActiveModel: string;
+  var
+    LInfo: THelpChatModelInfo;
+  begin
+    Result := '';
+    for LInfo in LRemote.Models do
+      if LInfo.Active then
+        Result := LInfo.Name;
+  end;
+
+begin
+  with FSettings.Models.Add do
+  begin
+    Name := 'Echo';
+    Provider := TEST_PROVIDER_ECHO;
+  end;
+  with FSettings.Models.Add do
+  begin
+    Name := 'Context';
+    Provider := TEST_PROVIDER_CONTEXT;
+  end;
+  FSettings.Languages := [hclEnglish, hclItalian];
+  StartServer(hssDisk);
+  LRemote := THelpChatRemoteTransport.Create(Url(''), TEST_APP_KEY);
+  LTransport := LRemote;
+  LRemote.UserId := 'carl';
+  LTransport.Start;
+  try
+    Assert.AreEqual(Ord(hclAuto), Ord(LRemote.Language), 'no session yet');
+    // Asking opens the session: the models of the server, not of the client.
+    LModels := LRemote.Models;
+    Assert.AreEqual(2, Length(LModels));
+    Assert.AreEqual(Ord(hclEnglish), Ord(LRemote.Language), 'POST /session says it');
+    Assert.AreEqual('Echo', ActiveModel);
+    Assert.IsTrue(LRemote.SelectModel('Context'));
+    Assert.AreEqual('Context', ActiveModel);
+    Assert.IsFalse(LRemote.SelectModel('Nobody'));
+    Assert.IsTrue(LRemote.SelectLanguage(hclItalian));
+    Assert.AreEqual(Ord(hclItalian), Ord(LRemote.Language));
+    Assert.IsFalse(LRemote.SelectLanguage(hclFrench), 'not offered');
+    Assert.AreEqual(Ord(hclItalian), Ord(LRemote.Language));
+
+    // The page switched the language: it tells the host channel, which
+    // carries the code to the transport.
+    LHeaders := [TNetHeader.Create(HELPCHAT_TOKEN_HEADER, LRemote.HostChannel.Token)];
+    LBody := TStringStream.Create('');
+    try
+      Assert.AreEqual(204, Integer(FClient.Post(LRemote.HostChannel.GetOrigin + HELPCHAT_API_UI +
+        'language?code=en', LBody, nil, LHeaders).StatusCode));
+    finally
+      LBody.Free;
+    end;
+    for I := 1 to 200 do
+    begin
+      CheckSynchronize(10);
+      if LRemote.Language = hclEnglish then
+        Break;
+    end;
+    Assert.AreEqual(Ord(hclEnglish), Ord(LRemote.Language));
+  finally
+    LTransport.Stop;
+  end;
+
+  // The next session of carl starts with what he picked.
+  LRemote := THelpChatRemoteTransport.Create(Url(''), TEST_APP_KEY);
+  LTransport := LRemote;
+  LRemote.UserId := 'carl';
+  LTransport.Start;
+  try
+    Assert.AreEqual('Context', ActiveModel);
+    Assert.AreEqual(Ord(hclItalian), Ord(LRemote.Language),
+      'the page told the channel, not the server: the server still has Italian');
+  finally
+    LTransport.Stop;
+  end;
 end;
 
 procedure TRemoteTests.Transport_SessionTheServerExpired_IsOpenedAgain;

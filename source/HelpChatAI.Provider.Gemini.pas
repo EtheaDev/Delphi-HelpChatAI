@@ -864,17 +864,19 @@ begin
   // every question is the system instruction, now, the screen and the
   // excerpts go with the question - the implicit cache of the service then
   // reads the instruction and the conversation again at the next question.
-  LSystem := BuildStablePrompt(AContext, Settings);
-  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever);
   LMaxRounds := Settings.Gemini.ResolveMaxToolRounds;
-  LTools := '';
-  if OffersActions(LMaxRounds) then
+  // The broker speaks the Anthropic shape; this API wants its own. Decided
+  // first: with search_manual the question carries titles, not excerpts.
+  LTools := PrepareTools(AContext, LMaxRounds);
+  LSystem := BuildStablePrompt(AContext, Settings);
+  if LTools <> '' then
   begin
-    // The broker speaks the Anthropic shape; this API wants its own.
-    LTools := BuildToolsJson(Actions.ToolsJson);
+    LTools := BuildToolsJson(LTools);
     if LTools <> '' then
-      LSystem := LSystem + sLineBreak + sLineBreak + HELPCHAT_MODEL_ACTIONS_RULE;
+      LSystem := LSystem + sLineBreak + sLineBreak + ToolsRule;
   end;
+  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever,
+    Length(Attachments) > 0, ManualTool);
   CheckCancelled(ACancel);
 
   LText := TStringBuilder.Create;

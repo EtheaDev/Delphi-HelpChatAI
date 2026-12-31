@@ -102,6 +102,7 @@
         <DCCReference Include="..\source\HelpChatAI.Tests.Models.pas"/>
         <DCCReference Include="..\source\HelpChatAI.Tests.Commands.pas"/>
         <DCCReference Include="..\source\HelpChatAI.Tests.Conversation.pas"/>
+        <DCCReference Include="..\source\HelpChatAI.Tests.GroundingOnDemand.pas"/>
         <DCCReference Include="..\source\HelpChatAI.Tests.Coordinator.pas"/>
         <DCCReference Include="..\source\HelpChatAI.Tests.Component.pas"/>
         <DCCReference Include="..\source\HelpChatAI.Tests.Profiles.pas"/>

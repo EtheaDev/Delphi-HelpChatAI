@@ -320,6 +320,17 @@ Test\Bin\Win32\HelpChatAITests.exe --exitbehavior:Continue
 
 ## Release Notes ##
 
+31 Dec 2026: ver. 2.7.0
+- Server: the model and the language are switched per session, from the panel and from code (`Models`, `SelectModel`, `SelectLanguage`, `ActiveLanguage`), and remembered for each user; the other users of the assistant keep theirs
+- Component editor: the Prompt page shows the prompt as `/prompt` does - cached part and context apart for `claude`, `openai` and `gemini` - with the model the engine would start with
+- Attachments: `AttachmentsRule` goes with the question while documents are attached, so the model reads them instead of declining them as outside the manual
+- Server: attachments tried against a real server; `Test\RemoteServer\check_remote_server.py` checks the whole API of a running server
+- Languages: with the chat in the language of the manual, a question written in another language is translated for the search too - when at least 40% of its words are unknown to the manual
+- Search: the excerpt of a long page goes where the words of the question are close together, not to their first occurrence
+- Saving as PDF works with a remote engine: the server builds the document, the application prints it and asks where to save it (it needs the host channel; a server or a client of before still answers 501)
+- From code with a remote engine: `AttachFile`, `ExplainCommand`, `Chats`, `OpenChat`, `DeleteChat`, `PinChat`, `RenameChat` and writing `ChatTitle` ask the server, no panel needed
+- Search: `GroundingMode` `onDemand` sends only the titles of the pages found, and the model reads them with the tool `search_manual` when it needs them - cheaper for commands, dearer and slower for questions about the manual, so `always` stays the default; `--grounding=` in the benchmark
+
 6 Dec 2026: ver. 2.6.0
 - Chat history: the button that cleared the conversation starts a new chat, and a menu of the header lists the chats kept, to open, pin or delete one; `MaxStoredChats` (10 by default, 0 = one conversation as before), one file per chat next to the conversation file, the conversation of before becoming the first chat
 - `/rename` and a click on the new title line (`ShowChatTitle`: top, bottom or hidden) rename the open chat; the own window of the chat shows its title in the caption

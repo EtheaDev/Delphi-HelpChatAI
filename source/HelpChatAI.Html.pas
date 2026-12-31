@@ -154,6 +154,15 @@ type
     /// the stylesheet is trusted - it is the application's own file. An
     /// empty <c>LangCode</c> is English.</summary>
     function Render: string;
+    /// <summary>The document as a remote server hands it to its client
+    /// (<c>GET /api/pdf/pending</c>): title, subtitle, language, body and
+    /// whether the title block is printed. Not the stylesheet: the client
+    /// puts its own on.</summary>
+    function ToJson: string;
+    /// <summary>The reverse of <see cref="ToJson" />; False for a text that
+    /// is not such an object or has no body. <c>Css</c> stays empty.</summary>
+    class function FromJson(const AJson: string;
+      out ADoc: THelpChatPrintableDoc): Boolean; static;
   end;
 
 /// <summary>A printable document out of Markdown (the answer of a model, a
@@ -178,6 +187,7 @@ implementation
 
 uses
   System.NetEncoding,
+  System.JSON,
   System.StrUtils,
   System.RegularExpressions,
   MarkdownProcessor,
@@ -457,7 +467,8 @@ begin
     // page: the panel has a policy of its own, this document had none, so an
     // image the model named on another site was fetched when the PDF was
     // made - with whatever the address carried. Images come inline or not at all.
-    LSb.Append('<meta http-equiv="Content-Security-Policy" content="img-src data:">'#13#10);
+    // And no script: with a remote engine the body comes from the server.
+    LSb.Append('<meta http-equiv="Content-Security-Policy" content="img-src data:; script-src ''none''">'#13#10);
     LSb.Append('<title>').Append(TNetEncoding.HTML.Encode(Title)).Append('</title>'#13#10);
     LSb.Append('<style>'#13#10).Append(Css).Append(#13#10'</style>'#13#10);
     LSb.Append('</head>'#13#10);
@@ -476,6 +487,46 @@ begin
     Result := LSb.ToString;
   finally
     LSb.Free;
+  end;
+end;
+
+function THelpChatPrintableDoc.ToJson: string;
+var
+  LRoot: TJSONObject;
+begin
+  LRoot := TJSONObject.Create;
+  try
+    LRoot.AddPair('title', Title);
+    LRoot.AddPair('subtitle', Subtitle);
+    LRoot.AddPair('lang', LangCode);
+    LRoot.AddPair('showTitle', TJSONBool.Create(ShowTitle));
+    LRoot.AddPair('html', BodyHtml);
+    Result := LRoot.ToJSON;
+  finally
+    LRoot.Free;
+  end;
+end;
+
+class function THelpChatPrintableDoc.FromJson(const AJson: string;
+  out ADoc: THelpChatPrintableDoc): Boolean;
+var
+  LValue: TJSONValue;
+  LRoot: TJSONObject;
+begin
+  ADoc := Default(THelpChatPrintableDoc);
+  LValue := TJSONObject.ParseJSONValue(AJson);
+  try
+    if not (LValue is TJSONObject) then
+      Exit(False);
+    LRoot := TJSONObject(LValue);
+    ADoc.Title := LRoot.GetValue<string>('title', '');
+    ADoc.Subtitle := LRoot.GetValue<string>('subtitle', '');
+    ADoc.LangCode := LRoot.GetValue<string>('lang', '');
+    ADoc.ShowTitle := LRoot.GetValue<Boolean>('showTitle', False);
+    ADoc.BodyHtml := LRoot.GetValue<string>('html', '');
+    Result := ADoc.BodyHtml.Trim <> '';
+  finally
+    LValue.Free;
   end;
 end;
 

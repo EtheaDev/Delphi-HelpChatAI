@@ -56,6 +56,7 @@ type
     [Test] procedure PromptTexts_ThatDoNotFit_FallBackAndAreReported;
     [Test] procedure PromptTexts_Json_OnlyWhenTheyDiffer;
     [Test] procedure PromptTexts_FormFile_OnlyWhenTheyDiffer;
+    [Test] procedure AttachmentsRule_GoesWithTheQuestion_OnlyWhileThereAreDocuments;
     [Test] procedure BuildSystemPrompt_Event_HasTheLastWord_BeforeTheActionsRule;
     [Test] procedure Messages_CanBeReplaced_PerLanguage_OrForAll;
     [Test] procedure AssistantIcons_EveryMemberNamed_InEverySize;
@@ -160,6 +161,7 @@ begin
     Assert.AreEqual(HELPCHAT_MODEL_DEF_DOC_LANGUAGE_RULE, LSettings.DocLanguageRule);
     Assert.AreEqual(HELPCHAT_MODEL_DEF_EXPERTISE, LSettings.ExpertiseIntro);
     Assert.AreEqual(HELPCHAT_MODEL_DEF_EXPERTISE_RULE, LSettings.ExpertiseRule);
+    Assert.AreEqual(HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE, LSettings.AttachmentsRule);
   finally
     LSettings.Free;
   end;
@@ -205,6 +207,44 @@ begin
       Default(THelpChatContext), LCopy));
     Assert.AreEqual('', THelpChatProviderBase.BuildQuestionContext(nil,
       Default(THelpChatContext), LCopy, nil), 'NowRule is not added twice');
+  finally
+    LCopy.Free;
+    LSettings.Free;
+  end;
+end;
+
+procedure TCustomizationTests.AttachmentsRule_GoesWithTheQuestion_OnlyWhileThereAreDocuments;
+var
+  LSettings, LCopy: THelpChatSettings;
+  LStable: string;
+begin
+  LSettings := THelpChatSettings.Create;
+  LCopy := THelpChatSettings.Create;
+  try
+    LSettings.Language := hclEnglish;
+    LStable := THelpChatProviderBase.BuildStablePrompt(Default(THelpChatContext), LSettings);
+    // No document: nothing about them.
+    Assert.DoesNotContain(THelpChatProviderBase.BuildQuestionContext(nil,
+      Default(THelpChatContext), LSettings, nil), HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE);
+    // A document: the rule closes what goes with the question...
+    Assert.EndsWith(HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE, THelpChatProviderBase.BuildQuestionContext(
+      nil, Default(THelpChatContext), LSettings, nil, True));
+    // ...and the cached part does not change with it.
+    Assert.AreEqual(LStable, THelpChatProviderBase.BuildStablePrompt(Default(THelpChatContext),
+      LSettings));
+    // A provider that sends the prompt whole gets it at the end.
+    Assert.Contains(THelpChatProviderBase.BuildSystemPrompt(nil, Default(THelpChatContext),
+      LSettings, nil, True), HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE);
+    Assert.DoesNotContain(THelpChatProviderBase.BuildSystemPrompt(nil, Default(THelpChatContext),
+      LSettings, nil), HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE);
+    // The application's text, carried by the snapshot; empty is the library's.
+    LSettings.AttachmentsRule := 'Documents are welcome.';
+    LCopy.Assign(LSettings);
+    Assert.EndsWith('Documents are welcome.', THelpChatProviderBase.BuildQuestionContext(nil,
+      Default(THelpChatContext), LCopy, nil, True));
+    LCopy.AttachmentsRule := ' ';
+    Assert.EndsWith(HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE, THelpChatProviderBase.BuildQuestionContext(
+      nil, Default(THelpChatContext), LCopy, nil, True));
   finally
     LCopy.Free;
     LSettings.Free;
@@ -272,9 +312,12 @@ begin
     LSettings.SystemPrompt := 'RULES.';
     LSettings.DocLanguageRule := 'Doc %0:s chat %1:s.';
     LSettings.ExpertiseIntro := 'Expert of %s.';
+    Assert.DoesNotContain(LSettings.SaveToJSON, 'AttachmentsRule');
+    LSettings.AttachmentsRule := 'Read the documents.';
     LJson := LSettings.SaveToJSON;
     Assert.DoesNotContain(LJson, 'IdentityRule');
     LCopy.LoadFromJSON(LJson);
+    Assert.AreEqual('Read the documents.', LCopy.AttachmentsRule);
     Assert.AreEqual('RULES.', LCopy.SystemPrompt);
     Assert.AreEqual('Doc %0:s chat %1:s.', LCopy.DocLanguageRule);
     Assert.AreEqual('Expert of %s.', LCopy.ExpertiseIntro);

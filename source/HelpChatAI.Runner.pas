@@ -53,6 +53,7 @@ uses
   System.SyncObjs,
   System.Generics.Collections,
   HelpChatAI.Types,
+  HelpChatAI.Messages,
   HelpChatAI.Settings,
   HelpChatAI.Actions,
   HelpChatAI.Attachments,
@@ -120,7 +121,8 @@ type
       const ASettings: THelpChatSettings;
       const AActions: IHelpChatActionInvoker = nil;
       const AAttachments: TArray<THelpChatAttachment> = nil;
-      const AAssistantName: string = ''): IHelpChatCancelToken;
+      const AAssistantName: string = ''; const AModelName: string = '';
+      const ALanguage: THelpChatLanguage = hclAuto): IHelpChatCancelToken;
     /// <summary>Cancels the request producing <c>AAssistantId</c>; True if it was active.</summary>
     function Cancel(const AAssistantId: string): Boolean;
     /// <summary>Cancels every queued or running request.</summary>
@@ -155,7 +157,7 @@ implementation
 
 uses
   System.Diagnostics,
-  HelpChatAI.Messages,
+  System.StrUtils,
   HelpChatAI.Log,
   HelpChatAI.Provider;
 
@@ -528,6 +530,7 @@ var
   var
     LMax: Integer;
     LQuestion: string;
+    LRead: TArray<THelpChatDocPage>;
   begin
     // Only for a model grounded on the documentation, and not for an answer
     // that reports what an action did.
@@ -544,10 +547,39 @@ var
     // saw; and the one of the question alone, without the screen: only a page
     // its words reach is a source the engine may add.
     LQuestion := THelpChatProviderBase.LastUserMessage(LHistory);
+    // The pages the model read with search_manual: it searched them with
+    // words of its own, so they are reached by the question too.
+    LRead := nil;
+    if (LProvider as TObject) is THelpChatProviderBase then
+      LRead := THelpChatProviderBase(LProvider as TObject).ManualPages;
     Result := HelpChatSourcesLine(LReply,
-      LRetriever.Search(LQuestion, ARequest.Context.SearchHint, LMax),
+      LRetriever.Search(LQuestion, ARequest.Context.SearchHint, LMax) + LRead,
       ARequest.Settings.Language,
-      LRetriever.Search(LQuestion, '', HELPCHAT_SOURCES_QUERY_PAGES));
+      LRetriever.Search(LQuestion, '', HELPCHAT_SOURCES_QUERY_PAGES) + LRead);
+  end;
+
+  function SearchIsTranslated(const ARetriever: IHelpChatRetriever;
+    const AQuestion: string): Boolean;
+  var
+    LVocabulary: IHelpChatVocabulary;
+    LShare: Double;
+  begin
+    // The manual is in another language than the chat: always. In the same
+    // language, when the question looks written in another one - the user
+    // may write in any language (LanguageRule) - that is, when the manual
+    // does not know enough of its words.
+    if LSettings.TranslatesSearch(LSettings.Language) then
+      Exit(True);
+    Result := False;
+    if not LSettings.TranslatesForeignSearch(LSettings.Language) or
+       not Supports(ARetriever, IHelpChatVocabulary, LVocabulary) then
+      Exit;
+    LShare := LVocabulary.UnknownShare(AQuestion);
+    Result := LShare >= HELPCHAT_TRANSLATE_UNKNOWN_SHARE;
+    if LSettings.Logs(llDetail) then
+      LSettings.Log(llDetail, lsInfo, lcSearch, Format('%d%% of the words of the question ' +
+        'are unknown to the manual: %s', [Round(LShare * 100),
+         IfThen(Result, 'translated for the search', 'searched as written')]));
   end;
 
   procedure FinishCancelled;
@@ -575,8 +607,9 @@ begin
     // question can be searched with the terms of the model (TranslateSearch).
     LTranslated := nil;
     LRetriever := LShared.Retriever;
-    if Assigned(LRetriever) and
-       ARequest.Settings.TranslatesSearch(ARequest.Settings.Language) then
+    LHistory := LShared.GetHistory(LKey, ARequest.MaxHistory);
+    if Assigned(LRetriever) and SearchIsTranslated(LRetriever,
+       THelpChatProviderBase.LastUserMessage(LHistory)) then
     begin
       LTranslated := THelpChatTranslatedRetriever.Create(LRetriever);
       LRetriever := LTranslated;
@@ -584,7 +617,6 @@ begin
     LProvider := THelpChatProviderRegistry.CreateProvider(ARequest.ProviderName,
       ARequest.Settings, LRetriever, ARequest.Actions);
     LProvider.SetAttachments(ARequest.Attachments);
-    LHistory := LShared.GetHistory(LKey, ARequest.MaxHistory);
     if LSettings.Logs(llDebug) then
       LSettings.Log(llDebug, lsInfo, lcRequest, Format('Reply started: %s, %d messages ' +
         'of history, %d attachments', [ModelText, Length(LHistory),
@@ -595,7 +627,7 @@ begin
        LRetriever.IsAvailable then
     begin
       LTranslated.SetTerms(THelpChatProviderBase.LastUserMessage(LHistory),
-        THelpChatProviderBase(LProvider as TObject).SearchTerms(LHistory, LCancel));
+        THelpChatProviderBase(LProvider as TObject).SearchTerms(LHistory, LCancel, True));
       LShared.SetSearchTerms(LKey, THelpChatProviderBase.LastUserMessage(LHistory),
         LTranslated.Terms);
     end;
@@ -682,7 +714,8 @@ function THelpChatRunner.Submit(const AKey, AAssistantId, AProviderName: string;
   const ASettings: THelpChatSettings;
   const AActions: IHelpChatActionInvoker;
   const AAttachments: TArray<THelpChatAttachment>;
-  const AAssistantName: string): IHelpChatCancelToken;
+  const AAssistantName, AModelName: string;
+  const ALanguage: THelpChatLanguage): IHelpChatCancelToken;
 var
   LShared: IHelpChatRunnerShared;
   LRequest: THelpChatRequest;
@@ -701,6 +734,11 @@ begin
     if Assigned(ASettings) then
     begin
       LRequest.Settings.Assign(ASettings);
+      // The model a session of a remote server picked: on this copy only,
+      // the engine and every other session keep theirs. Before the name of
+      // the provider is read, which it decides.
+      if AModelName <> '' then
+        LRequest.Settings.ApplyModel(AModelName);
       // No name given: the provider of the snapshot. Reading it from the
       // live settings before the copy could pair the name of one model with
       // the endpoint and key of another, when the user switched in between
@@ -715,7 +753,11 @@ begin
       // provider would resolve against the default of the process, which is
       // the language of whichever engine started - or was switched - last:
       // two assistants in two languages mixed them.
-      LRequest.Settings.Language := LRequest.Settings.ResolveLanguage;
+      // A session that picked a language of its own gets it.
+      if ALanguage <> hclAuto then
+        LRequest.Settings.Language := ALanguage
+      else
+        LRequest.Settings.Language := LRequest.Settings.ResolveLanguage;
     end;
     // The name the panel of the asking session shows: the engine is the
     // profile's, the name may be of the component.

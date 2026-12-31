@@ -58,6 +58,7 @@ uses
   HelpChatAI.Tests.Models in '..\source\HelpChatAI.Tests.Models.pas',
   HelpChatAI.Tests.Commands in '..\source\HelpChatAI.Tests.Commands.pas',
   HelpChatAI.Tests.Conversation in '..\source\HelpChatAI.Tests.Conversation.pas',
+  HelpChatAI.Tests.GroundingOnDemand in '..\source\HelpChatAI.Tests.GroundingOnDemand.pas',
   HelpChatAI.Tests.Coordinator in '..\source\HelpChatAI.Tests.Coordinator.pas',
   HelpChatAI.Tests.Component in '..\source\HelpChatAI.Tests.Component.pas',
   HelpChatAI.Tests.Profiles in '..\source\HelpChatAI.Tests.Profiles.pas',

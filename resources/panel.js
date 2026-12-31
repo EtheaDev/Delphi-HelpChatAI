@@ -91,8 +91,10 @@
       method: 'POST', headers: headers,
       body: 'kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id || '')
     }).then(function (r) {
-      if (r.ok) return;
-      // 501: nobody on this side can write a file (a remote engine).
+      // A remote server keeps the document for its client: the host channel
+      // is told, and the transport takes it. A local server handed it over.
+      if (r.ok) return tellRemoteHost('pdf');
+      // 501: nobody on this side can write a file (a client with no channel).
       // 404: there is nothing to print yet.
       showSystem(r.status === 501 ? HC.labels.pdfUnavailable : HC.labels.pdfNothing);
     }).catch(function () { showSystem(HC.labels.sendError); });
@@ -544,10 +546,15 @@
   // the same server when the engine is local, the loopback host channel when the
   // engine is remote. HC.hostCommands false means nobody is listening.
   function uiCommand(name) {
-    if (HC.hostCommands === false) return;
+    if (HC.hostCommands === false) return Promise.resolve();
     var headers = {}; headers[TOKEN_HEADER] = HC.uiToken || HC.token;
-    fetch((HC.uiBase || HC.apiBase || '') + '/api/ui/' + name,
+    return fetch((HC.uiBase || HC.apiBase || '') + '/api/ui/' + name,
       { method: 'POST', headers: headers }).catch(function () {});
+  }
+  // A local server tells its host of a switch itself; a remote one cannot
+  // reach the application, so the page does, through the host channel.
+  function tellRemoteHost(name) {
+    return HC.uiBase ? uiCommand(name) : Promise.resolve();
   }
   function closePanel() { uiCommand('close'); }
 
@@ -849,7 +856,10 @@
       body: 'name=' + encodeURIComponent(name) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (data && data.items) { agents = data; renderAgents(); }
+        if (data && data.items) {
+          agents = data; renderAgents();
+          tellRemoteHost('model?name=' + encodeURIComponent(name));
+        }
         else showSystem(HC.labels.sendError);
       })
       .catch(function () { showSystem(HC.labels.sendError); })
@@ -933,7 +943,12 @@
     fetch(api('/api/language/select'), { method: 'POST', headers: headers,
       body: 'code=' + encodeURIComponent(code) })
       .then(function (r) {
-        if (r.ok) { window.location.reload(); return; }
+        if (r.ok) {
+          // Told before the page goes: a reload would cancel the request.
+          tellRemoteHost('language?code=' + encodeURIComponent(code))
+            .then(function () { window.location.reload(); });
+          return;
+        }
         showSystem(HC.labels.sendError);
         closeLangs(); focusInput();
       })
@@ -1242,7 +1257,11 @@
       body: 'name=' + encodeURIComponent(a.name) })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
-        if (data && data.items) { agents = data; renderAgents(); done(); }
+        if (data && data.items) {
+          agents = data; renderAgents();
+          tellRemoteHost('model?name=' + encodeURIComponent(a.name));
+          done();
+        }
         else showSystem(HC.labels.sendError);
       })
       .catch(function () { showSystem(HC.labels.sendError); });

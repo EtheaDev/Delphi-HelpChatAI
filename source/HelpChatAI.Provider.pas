@@ -158,6 +158,11 @@ type
     FAttachments: TArray<THelpChatAttachment>;
     FActionDenied: Boolean;
     FActionsInvoked: Integer;
+    FManualTool: Boolean;
+    FOffersActions: Boolean;
+    FToolContext: THelpChatContext;
+    FManualPages: TArray<THelpChatDocPage>;
+    function RunManualSearch(const AArgsJson: string; out AResult: string): THelpChatActionOutcome;
   protected
     /// <summary>Settings snapshot of the request (not owned).</summary>
     property Settings: THelpChatSettings read FSettings;
@@ -176,6 +181,21 @@ type
     /// one request an action could be asked for and never run - there is no
     /// second request to tell the model how it went - so none is offered.</summary>
     function OffersActions(const AMaxRounds: Integer): Boolean;
+    /// <summary>Decides the tools of this reply and returns them as the
+    /// array of the broker (name, description, input_schema), '' when there
+    /// are none: the actions when <see cref="OffersActions" />, and
+    /// <c>search_manual</c> when the text of the manual is read on demand
+    /// (<see cref="OffersManualTool" />). Called before the prompt is built:
+    /// <see cref="ManualTool" /> decides what goes with the question.</summary>
+    function PrepareTools(const AContext: THelpChatContext; const AMaxRounds: Integer): string;
+    /// <summary>The rules that go after the system prompt with the tools
+    /// <see cref="PrepareTools" /> decided: the rule of the actions, which
+    /// nobody may change, then <c>ManualToolRule</c>.</summary>
+    function ToolsRule: string;
+    /// <summary>True once <see cref="PrepareTools" /> declared
+    /// <c>search_manual</c>: the question carries the titles of the pages,
+    /// not their text.</summary>
+    property ManualTool: Boolean read FManualTool;
     /// <summary>The last request a reply may make still asked for actions:
     /// they are not run, and the reply says so (through the token callback
     /// too, so the stream and the stored text agree) instead of ending as
@@ -196,6 +216,24 @@ type
     /// included): an answer that reports an action is not one to add a
     /// documentation source to.</summary>
     property ActionsInvoked: Integer read FActionsInvoked;
+    /// <summary>The pages <c>search_manual</c> returned in this reply: a
+    /// source the engine may add, since the model searched them.</summary>
+    property ManualPages: TArray<THelpChatDocPage> read FManualPages;
+    /// <summary>Whether a reply with these settings reads the manual on
+    /// demand: <c>GroundingMode</c> onDemand, pages to give
+    /// (<c>GroundingMaxPages</c>), an index, a second request to read the
+    /// result in (<c>AMaxRounds</c> above 1), and no action of the
+    /// application named <c>search_manual</c>, which wins.</summary>
+    class function OffersManualTool(const ASettings: THelpChatSettings;
+      const ARetriever: IHelpChatRetriever; const AActions: IHelpChatActionInvoker;
+      const AMaxRounds: Integer): Boolean; static;
+    /// <summary>The declaration of <c>search_manual</c> in the shape of the
+    /// broker, as a JSON object: the other providers translate it with the
+    /// actions.</summary>
+    class function ManualToolJson(const ASettings: THelpChatSettings): string; static;
+    /// <summary><c>ManualToolRule</c> of ASettings, the library's when it is
+    /// empty.</summary>
+    class function ManualToolRuleOf(const ASettings: THelpChatSettings): string; static;
   protected
     /// <summary>The attachments of the conversation; empty when there are none.</summary>
     property Attachments: TArray<THelpChatAttachment> read FAttachments;
@@ -259,11 +297,14 @@ type
       const ACancel: IHelpChatCancelToken): string; virtual;
     /// <summary>The search terms of the model for the last question of
     /// <c>AHistory</c>, in the language of the manual, on one line; empty when
-    /// the settings do not ask for them (<c>TranslatesSearch</c>), when the
+    /// the settings do not ask for them (<c>TranslatesSearch</c>; with
+    /// <c>AQuestionLooksForeign</c>, which the runner measures, also
+    /// <c>TranslatesForeignSearch</c>), when the
     /// provider has no model, or when the request fails - the search then
     /// runs on the question alone. A cancellation is raised.</summary>
     function SearchTerms(const AHistory: TArray<THelpChatMessage>;
-      const ACancel: IHelpChatCancelToken): string;
+      const ACancel: IHelpChatCancelToken;
+      const AQuestionLooksForeign: Boolean = False): string;
     /// <summary>What the translator receives: the last question of
     /// <c>AHistory</c>, preceded by the one before it when there is one
     /// ("e come la cancello?" needs it), each cut at
@@ -287,7 +328,8 @@ type
     /// a provider that supports actions appends it.</summary>
     class function BuildSystemPrompt(const AHistory: TArray<THelpChatMessage>;
       const AContext: THelpChatContext; const ASettings: THelpChatSettings;
-      const ARetriever: IHelpChatRetriever): string; static;
+      const ARetriever: IHelpChatRetriever; const AHasAttachments: Boolean = False;
+      const AManualTool: Boolean = False): string; static;
     /// <summary>The part of the system prompt that does not change from one
     /// question to the next: who the assistant is, the instruction
     /// (<c>ResolveSystemPrompt</c>), the language and the language of the
@@ -301,10 +343,19 @@ type
     /// <summary>What changes with every question, for the provider that sends
     /// it with the question: now (<c>NowRule</c>, unless an old
     /// <c>IdentityRule</c> says it), the screen the user is on and the
-    /// documentation excerpts found for the last question.</summary>
+    /// documentation excerpts found for the last question, then
+    /// <c>AttachmentsRule</c> when the conversation has attached documents
+    /// (<c>AHasAttachments</c>). With <c>AManualTool</c> the pages found are
+    /// listed by title and link only: the model reads them with
+    /// <c>search_manual</c>.</summary>
     class function BuildQuestionContext(const AHistory: TArray<THelpChatMessage>;
       const AContext: THelpChatContext; const ASettings: THelpChatSettings;
-      const ARetriever: IHelpChatRetriever): string; static;
+      const ARetriever: IHelpChatRetriever; const AHasAttachments: Boolean = False;
+      const AManualTool: Boolean = False): string; static;
+    /// <summary><c>AttachmentsRule</c> of ASettings (the library's when it is
+    /// empty or there are no settings): what goes with the question while
+    /// the conversation has attached documents.</summary>
+    class function AttachmentsRuleOf(const ASettings: THelpChatSettings): string; static;
     /// <summary>The name the provider is registered under.</summary>
     function GetName: string; virtual; abstract;
     /// <summary>False here: a provider that calls <c>AOnToken</c> while it
@@ -911,6 +962,11 @@ function THelpChatProviderBase.InvokeAction(const AName, AArgsJson: string;
 var
   LStart: TDateTime;
 begin
+  // Reading the manual is not an action: it changes nothing, runs here on
+  // the worker, is not counted (the source line stays) and is not stopped
+  // by a refusal - reading after a "no" is not trying again another way.
+  if FManualTool and SameText(AName, HELPCHAT_MANUAL_TOOL_NAME) then
+    Exit(RunManualSearch(AArgsJson, AResult));
   Inc(FActionsInvoked);
   Log(llDetail, lsInfo, lcAction, Format('Action %s asked with %s',
     [AName, HelpChatLogQuote(AArgsJson)]));
@@ -1095,10 +1151,34 @@ end;
 /// <summary>The screen the user is on and the documentation excerpts the
 /// retriever found for the last question, each part preceded by an empty
 /// line.</summary>
+/// <summary>The pages as the model reads them: title, summary, the
+/// passages around the words searched, the link to copy - under the heading
+/// of the excerpts. What the prompt carries with <c>GroundingMode</c> always,
+/// and what <c>search_manual</c> returns.</summary>
+procedure AppendPages(const ASb: TStringBuilder; const APages: TArray<THelpChatDocPage>;
+  const ALang: THelpChatLanguage);
+var
+  I: Integer;
+begin
+  ASb.Append(HelpChatMsg(hcmRelevantDocs, ALang));
+  for I := Low(APages) to High(APages) do
+  begin
+    // Title, summary, the passages around the matching terms, source link.
+    ASb.Append(#10#10);
+    ASb.Append(Format('## %s'#10'%s', [APages[I].Title, APages[I].Summary]));
+    if (APages[I].Excerpt <> '') and (APages[I].Excerpt <> APages[I].Summary) then
+      ASb.Append(#10#10).Append(APages[I].Excerpt);
+    // The link as the model must write it back: a Markdown link it
+    // copies, with no URL to assemble (and none to invent).
+    ASb.Append(#10).Append(Format('%s: [%s](%s)', [HelpChatMsg(hcmSource, ALang),
+      HelpChatPromptField(APages[I].Title), APages[I].Url]));
+  end;
+end;
+
 procedure AppendScreenAndDocs(const ASb: TStringBuilder;
   const AHistory: TArray<THelpChatMessage>; const AContext: THelpChatContext;
   const ASettings: THelpChatSettings; const ARetriever: IHelpChatRetriever;
-  const ALang: THelpChatLanguage);
+  const ALang: THelpChatLanguage; const AManualTool: Boolean);
 var
   LPages: TArray<THelpChatDocPage>;
   LMax, I: Integer;
@@ -1123,29 +1203,226 @@ begin
     if Assigned(ASettings) and ASettings.Logs(llDetail) then
       LogPagesFound(ASettings, THelpChatProviderBase.LastUserMessage(AHistory),
         AContext.SearchHint, LMax, LPages);
-    if Length(LPages) > 0 then
+    if (Length(LPages) > 0) and AManualTool then
+    begin
+      // The titles only: the model sees what the manual has on the subject,
+      // and reads it with search_manual when the question needs it.
+      ASb.Append(#10#10);
+      ASb.Append(HelpChatMsg(hcmManualPages, ALang));
+      for I := Low(LPages) to High(LPages) do
+        ASb.Append(#10).Append(Format('- [%s](%s)', [HelpChatPromptField(LPages[I].Title),
+          LPages[I].Url]));
+    end
+    else if Length(LPages) > 0 then
     begin
       ASb.Append(#10#10);
-      ASb.Append(HelpChatMsg(hcmRelevantDocs, ALang));
-      for I := Low(LPages) to High(LPages) do
-      begin
-        // Title, summary, the passages around the matching terms, source link.
-        ASb.Append(#10#10);
-        ASb.Append(Format('## %s'#10'%s', [LPages[I].Title, LPages[I].Summary]));
-        if (LPages[I].Excerpt <> '') and (LPages[I].Excerpt <> LPages[I].Summary) then
-          ASb.Append(#10#10).Append(LPages[I].Excerpt);
-        // The link as the model must write it back: a Markdown link it
-        // copies, with no URL to assemble (and none to invent).
-        ASb.Append(#10).Append(Format('%s: [%s](%s)', [HelpChatMsg(hcmSource, ALang),
-          HelpChatPromptField(LPages[I].Title), LPages[I].Url]));
-      end;
+      AppendPages(ASb, LPages, ALang);
     end;
   end;
 end;
 
+class function THelpChatProviderBase.ManualToolRuleOf(
+  const ASettings: THelpChatSettings): string;
+begin
+  Result := '';
+  if Assigned(ASettings) then
+    Result := Trim(ASettings.ManualToolRule);
+  if Result = '' then
+    Result := HELPCHAT_MODEL_DEF_MANUAL_TOOL_RULE;
+end;
+
+/// <summary>True when the broker declares an action named AName.</summary>
+function BrokerDeclares(const AActions: IHelpChatActionInvoker; const AName: string): Boolean;
+var
+  LValue: TJSONValue;
+  LArray: TJSONArray;
+  I: Integer;
+  LName: string;
+begin
+  Result := False;
+  if not Assigned(AActions) or not AActions.HasActions then
+    Exit;
+  LValue := TJSONObject.ParseJSONValue(AActions.ToolsJson);
+  try
+    if not (LValue is TJSONArray) then
+      Exit;
+    LArray := TJSONArray(LValue);
+    for I := 0 to LArray.Count - 1 do
+      if (LArray.Items[I] is TJSONObject) and
+         TJSONObject(LArray.Items[I]).TryGetValue<string>('name', LName) and
+         SameText(LName, AName) then
+        Exit(True);
+  finally
+    LValue.Free;
+  end;
+end;
+
+class function THelpChatProviderBase.OffersManualTool(const ASettings: THelpChatSettings;
+  const ARetriever: IHelpChatRetriever; const AActions: IHelpChatActionInvoker;
+  const AMaxRounds: Integer): Boolean;
+begin
+  Result := Assigned(ASettings) and (ASettings.GroundingMode = hgmOnDemand) and
+    (AMaxRounds > 1) and (ASettings.ActiveModel.GroundingMaxPages > 0) and
+    Assigned(ARetriever) and ARetriever.IsAvailable and
+    not BrokerDeclares(AActions, HELPCHAT_MANUAL_TOOL_NAME);
+end;
+
+class function THelpChatProviderBase.ManualToolJson(const ASettings: THelpChatSettings): string;
+var
+  LTool, LSchema, LProps, LQuery: TJSONObject;
+  LRequired: TJSONArray;
+  LDescription, LQueryText: string;
+begin
+  LDescription := 'Searches the manual of this application and returns the passages ' +
+    'of the pages that match, each with its source link. Use it before explaining how ' +
+    'to do something in the application; it changes nothing.';
+  LQueryText := 'A few words of the subject - the names of the screens, fields or ' +
+    'commands and the task - not the whole question.';
+  if Assigned(ASettings) and (ASettings.DocLanguage <> hclAuto) then
+    LQueryText := LQueryText + ' The manual is written in ' +
+      HelpChatLanguageName(ASettings.DocLanguage) + ': write them in that language.';
+  LTool := TJSONObject.Create;
+  try
+    LTool.AddPair('name', HELPCHAT_MANUAL_TOOL_NAME);
+    LTool.AddPair('description', LDescription);
+    LSchema := TJSONObject.Create;
+    LTool.AddPair('input_schema', LSchema);
+    LSchema.AddPair('type', 'object');
+    LProps := TJSONObject.Create;
+    LSchema.AddPair('properties', LProps);
+    LQuery := TJSONObject.Create;
+    LProps.AddPair('query', LQuery);
+    LQuery.AddPair('type', 'string');
+    LQuery.AddPair('description', LQueryText);
+    LRequired := TJSONArray.Create;
+    LRequired.Add('query');
+    LSchema.AddPair('required', LRequired);
+    Result := LTool.ToJSON;
+  finally
+    LTool.Free;
+  end;
+end;
+
+function THelpChatProviderBase.PrepareTools(const AContext: THelpChatContext;
+  const AMaxRounds: Integer): string;
+var
+  LArray: TJSONArray;
+  LValue: TJSONValue;
+begin
+  FToolContext := AContext;
+  FOffersActions := OffersActions(AMaxRounds);
+  FManualTool := SupportsActions and
+    OffersManualTool(FSettings, FRetriever, FActions, AMaxRounds);
+  Result := '';
+  if FOffersActions then
+    Result := FActions.ToolsJson;
+  if not FManualTool then
+    Exit;
+  LValue := nil;
+  if Trim(Result) <> '' then
+    LValue := TJSONObject.ParseJSONValue(Result);
+  if LValue is TJSONArray then
+    LArray := TJSONArray(LValue)
+  else
+  begin
+    LValue.Free;
+    LArray := TJSONArray.Create;
+  end;
+  try
+    LArray.AddElement(TJSONObject.ParseJSONValue(ManualToolJson(FSettings)));
+    Result := LArray.ToJSON;
+  finally
+    LArray.Free;
+  end;
+end;
+
+function THelpChatProviderBase.ToolsRule: string;
+begin
+  Result := '';
+  if FOffersActions then
+    Result := HELPCHAT_MODEL_ACTIONS_RULE;
+  if FManualTool then
+  begin
+    if Result <> '' then
+      Result := Result + sLineBreak + sLineBreak;
+    Result := Result + ManualToolRuleOf(FSettings);
+  end;
+end;
+
+function THelpChatProviderBase.RunManualSearch(const AArgsJson: string;
+  out AResult: string): THelpChatActionOutcome;
+var
+  LValue: TJSONValue;
+  LQuery: string;
+  LMax, I, J: Integer;
+  LPages: TArray<THelpChatDocPage>;
+  LSb: TStringBuilder;
+  LLang: THelpChatLanguage;
+  LKnown: Boolean;
+begin
+  LQuery := '';
+  if HelpChatActionArgsAreWhole(AArgsJson) and (Trim(AArgsJson) <> '') then
+  begin
+    LValue := TJSONObject.ParseJSONValue(AArgsJson);
+    try
+      if LValue is TJSONObject then
+        TJSONObject(LValue).TryGetValue<string>('query', LQuery);
+    finally
+      LValue.Free;
+    end;
+  end;
+  LQuery := Trim(LQuery);
+  if LQuery = '' then
+  begin
+    AResult := 'Write a few words of the subject in "query".';
+    Log(llInfo, lsWarning, lcSearch, 'search_manual called without a query');
+    Exit(aoFailed);
+  end;
+  LMax := FSettings.ActiveModel.GroundingMaxPages;
+  // The hint of the screen as for the prompt: "how do I do it here?" must
+  // still find the page of the screen.
+  LPages := FRetriever.Search(LQuery, FToolContext.SearchHint, LMax);
+  if FSettings.Logs(llDetail) then
+    LogPagesFound(FSettings, LQuery, FToolContext.SearchHint, LMax, LPages);
+  LLang := PromptLanguage(FSettings);
+  if Length(LPages) = 0 then
+  begin
+    AResult := Format('The manual has no page about "%s".', [HelpChatPromptField(LQuery)]);
+    Exit(aoDone);
+  end;
+  for I := 0 to High(LPages) do
+  begin
+    LKnown := False;
+    for J := 0 to High(FManualPages) do
+      if SameText(FManualPages[J].Url, LPages[I].Url) then
+        LKnown := True;
+    if not LKnown then
+      FManualPages := FManualPages + [LPages[I]];
+  end;
+  LSb := TStringBuilder.Create;
+  try
+    AppendPages(LSb, LPages, LLang);
+    AResult := LSb.ToString;
+  finally
+    LSb.Free;
+  end;
+  Result := aoDone;
+end;
+
+class function THelpChatProviderBase.AttachmentsRuleOf(
+  const ASettings: THelpChatSettings): string;
+begin
+  Result := '';
+  if Assigned(ASettings) then
+    Result := Trim(ASettings.AttachmentsRule);
+  if Result = '' then
+    Result := HELPCHAT_MODEL_DEF_ATTACHMENTS_RULE;
+end;
+
 class function THelpChatProviderBase.BuildSystemPrompt(
   const AHistory: TArray<THelpChatMessage>; const AContext: THelpChatContext;
-  const ASettings: THelpChatSettings; const ARetriever: IHelpChatRetriever): string;
+  const ASettings: THelpChatSettings; const ARetriever: IHelpChatRetriever;
+  const AHasAttachments, AManualTool: Boolean): string;
 var
   LLang: THelpChatLanguage;
   LSb: TStringBuilder;
@@ -1154,7 +1431,9 @@ begin
   LSb := TStringBuilder.Create;
   try
     AppendRules(LSb, ASettings, LLang, True);
-    AppendScreenAndDocs(LSb, AHistory, AContext, ASettings, ARetriever, LLang);
+    AppendScreenAndDocs(LSb, AHistory, AContext, ASettings, ARetriever, LLang, AManualTool);
+    if AHasAttachments then
+      LSb.AppendLine.AppendLine.Append(AttachmentsRuleOf(ASettings));
     Result := LSb.ToString;
   finally
     LSb.Free;
@@ -1188,7 +1467,8 @@ end;
 
 class function THelpChatProviderBase.BuildQuestionContext(
   const AHistory: TArray<THelpChatMessage>; const AContext: THelpChatContext;
-  const ASettings: THelpChatSettings; const ARetriever: IHelpChatRetriever): string;
+  const ASettings: THelpChatSettings; const ARetriever: IHelpChatRetriever;
+  const AHasAttachments, AManualTool: Boolean): string;
 var
   LLang: THelpChatLanguage;
   LSb: TStringBuilder;
@@ -1200,7 +1480,11 @@ begin
       LSb.Append(ASettings.ResolveNowRule(HelpChatNowText))
     else
       LSb.Append(Format(HELPCHAT_MODEL_DEF_NOW_RULE, [HelpChatNowText]));
-    AppendScreenAndDocs(LSb, AHistory, AContext, ASettings, ARetriever, LLang);
+    AppendScreenAndDocs(LSb, AHistory, AContext, ASettings, ARetriever, LLang, AManualTool);
+    // With the question and not in the system prompt: it is there only while
+    // documents are, and the cached part must not change with them.
+    if AHasAttachments then
+      LSb.AppendLine.AppendLine.Append(AttachmentsRuleOf(ASettings));
     Result := Trim(LSb.ToString);
   finally
     LSb.Free;
@@ -1320,13 +1604,14 @@ begin
 end;
 
 function THelpChatProviderBase.SearchTerms(const AHistory: TArray<THelpChatMessage>;
-  const ACancel: IHelpChatCancelToken): string;
+  const ACancel: IHelpChatCancelToken; const AQuestionLooksForeign: Boolean): string;
 var
   LUser, LText: string;
   LStart: TDateTime;
 begin
   Result := '';
-  if not Assigned(FSettings) or not FSettings.TranslatesSearch(FSettings.Language) then
+  if not Assigned(FSettings) or not (FSettings.TranslatesSearch(FSettings.Language) or
+     (AQuestionLooksForeign and FSettings.TranslatesForeignSearch(FSettings.Language))) then
     Exit;
   LUser := SearchTermsQuestion(AHistory);
   if LUser = '' then

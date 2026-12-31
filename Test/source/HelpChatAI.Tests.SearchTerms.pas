@@ -71,6 +71,7 @@ type
     [Test] procedure CompletionBodies_OneQuestion_NoTools_ACap;
     [Test] procedure Runner_TranslatedQuestion_FindsThePageOfTheTerms;
     [Test] procedure Runner_SameLanguage_AsksNothing_KeepsTheHint;
+    [Test] procedure Runner_SameLanguage_TranslatesAQuestionWrittenInAnother;
   end;
 
 implementation
@@ -84,6 +85,7 @@ uses
   HelpChatAI.Provider.Claude,
   HelpChatAI.Provider.OpenAI,
   HelpChatAI.Provider.Gemini,
+  HelpChatAI.DocIndex,
   HelpChatAI.Tests.Helpers;
 
 const
@@ -120,7 +122,9 @@ type
 
   /// <summary>Remembers every search and finds "Accounts" for a query that
   /// names an account, "Dashboard" for any other.</summary>
-  TRecordingRetriever = class(TInterfacedObject, IHelpChatRetriever)
+  TRecordingRetriever = class(TInterfacedObject, IHelpChatRetriever, IHelpChatVocabulary)
+  strict private
+    FVocabulary: IHelpChatVocabulary;
   public
     Searches: TStringList;
     constructor Create;
@@ -129,6 +133,8 @@ type
     function GetBaseUrl: string;
     function Search(const AQuery, AHint: string; const AMaxPages: Integer): TArray<THelpChatDocPage>;
     function Snapshot: string;
+    /// <summary>The words of a little English manual.</summary>
+    function UnknownShare(const AText: string): Double;
   end;
 
 { TTermsProvider }
@@ -176,9 +182,21 @@ end;
 { TRecordingRetriever }
 
 constructor TRecordingRetriever.Create;
+var
+  LIndex: THelpChatDocIndex;
 begin
   inherited Create;
   Searches := TStringList.Create;
+  LIndex := THelpChatDocIndex.Create;
+  LIndex.AddPage('Accounts', 'Accounts.md', 'The companies.',
+    'Add a company: the Accounts page creates the account of a customer. Delete it ' +
+    'from the same page.');
+  FVocabulary := LIndex;
+end;
+
+function TRecordingRetriever.UnknownShare(const AText: string): Double;
+begin
+  Result := FVocabulary.UnknownShare(AText);
 end;
 
 destructor TRecordingRetriever.Destroy;
@@ -259,8 +277,15 @@ begin
     LSettings.DocLanguage := hclEnglish;
     Assert.IsTrue(LSettings.TranslatesSearch(hclItalian));
     Assert.IsFalse(LSettings.TranslatesSearch(hclEnglish), 'same language');
+    Assert.IsFalse(LSettings.TranslatesForeignSearch(hclItalian), 'that one is always');
+    Assert.IsTrue(LSettings.TranslatesForeignSearch(hclEnglish),
+      'same language: a question that looks written in another one');
     LSettings.TranslateSearch := False;
     Assert.IsFalse(LSettings.TranslatesSearch(hclItalian), 'turned off');
+    Assert.IsFalse(LSettings.TranslatesForeignSearch(hclEnglish), 'turned off');
+    LSettings.TranslateSearch := True;
+    LSettings.DocLanguage := hclAuto;
+    Assert.IsFalse(LSettings.TranslatesForeignSearch(hclEnglish), 'the manual not stated');
   finally
     LSettings.Free;
   end;
@@ -401,6 +426,12 @@ begin
     Assert.AreEqual('', THelpChatProviderBase(LProvider as TObject)
       .SearchTerms(History(['add a company']), nil));
     Assert.AreEqual(LBefore, GAskedCount, 'the model is not asked');
+    // Unless the runner measured a question written in another language.
+    Assert.AreEqual('company account customer', THelpChatProviderBase(LProvider as TObject)
+      .SearchTerms(History(['inserisci una società']), nil, True));
+    LSettings.TranslateSearch := False;
+    Assert.AreEqual('', THelpChatProviderBase(LProvider as TObject)
+      .SearchTerms(History(['inserisci una società']), nil, True), 'turned off');
   finally
     LProvider := nil;
     LSettings.Free;
@@ -564,6 +595,30 @@ begin
     Ask(TERMS_PROVIDER, 'add a company');
     Assert.AreEqual(LBefore, GAskedCount, 'no request for terms');
     Assert.Contains(Searches, 'add a company|Dashboard');
+  finally
+    StopRunner;
+  end;
+end;
+
+procedure TSearchTermsTests.Runner_SameLanguage_TranslatesAQuestionWrittenInAnother;
+var
+  LBefore: Integer;
+  LQuestion: string;
+begin
+  // The chat in English, as the manual: an Italian question is searched with
+  // the terms of the model all the same, because the manual does not know
+  // its words; an English one is not.
+  StartRunner(hclEnglish);
+  try
+    LBefore := GAskedCount;
+    Ask(TERMS_PROVIDER, 'inserisci una società');
+    Assert.AreEqual(LBefore + 1, GAskedCount, 'the terms were asked');
+    Assert.Contains(Searches, 'inserisci una società company account customer|');
+    Assert.AreEqual('company account customer', FRunner.SearchTerms(K, LQuestion));
+    LBefore := GAskedCount;
+    Ask(TERMS_PROVIDER, 'delete a company');
+    Assert.AreEqual(LBefore, GAskedCount, 'every word known: no request');
+    Assert.Contains(Searches, 'delete a company|Dashboard');
   finally
     StopRunner;
   end;

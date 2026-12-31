@@ -97,6 +97,7 @@ uses
   HelpChatAI.Html,
   HelpChatAI.Pdf,
   HelpChatAI.Transport,
+  HelpChatAI.Transport.Remote,
   HelpChatAI.UiState;
 
 const
@@ -492,6 +493,10 @@ type
   private
     /// <summary>A local engine with a chat history: what the chat methods ask.</summary>
     function ChatsLocal: Boolean;
+    /// <summary>The transport of an active component whose engine is on a
+    /// server; nil otherwise. What the methods that need the engine ask
+    /// instead of it.</summary>
+    function ActiveRemote: THelpChatRemoteTransport;
     procedure ChatTitleChanged(const ATitle: string);
     function GetChatTitle: string;
     procedure SetChatTitle(const Value: string);
@@ -609,8 +614,9 @@ type
     /// <summary>The answer of a command as plain text, without the panel:
     /// "Available actions (/actions):" and the list. The commands of the page
     /// (clear, pdf, copy...) answer with what they do; <c>run</c> with its
-    /// usage - call <c>Actions</c> to run one. Empty with a remote engine:
-    /// the answer lives on the server.</summary>
+    /// usage - call <c>Actions</c> to run one. With a remote engine the
+    /// session runs it on the server, with the commands it enables; empty
+    /// when the server cannot be asked.</summary>
     function ExplainCommand(const ACommand: THelpChatCommand; const AArgs: string = ''): string;
     /// <summary>Clears the conversation: the button of the panel. With a
     /// chat history it starts a new chat, and the one that was stays in the
@@ -618,12 +624,13 @@ type
     procedure ClearConversation;
     /// <summary>The chat history, the most recent first, the open chat
     /// marked: what the menu of the panel lists. Empty without a history
-    /// (<c>Settings.MaxStoredChats</c> 0, nothing persisted) or with a
-    /// remote engine, whose history the page asks the server for.</summary>
+    /// (<c>Settings.MaxStoredChats</c> 0, nothing persisted). With a remote
+    /// engine the history of the user on the server (none for an anonymous
+    /// session): the chat methods below ask the server too.</summary>
     function Chats: TArray<THelpChatChatInfo>;
     /// <summary>Brings the chat AId back into the panel, the open one kept in
-    /// the history: a row of the menu. False when there is no such chat or
-    /// the engine is remote.</summary>
+    /// the history: a row of the menu. False when there is no such
+    /// chat.</summary>
     function OpenChat(const AId: string): Boolean;
     /// <summary>Deletes the chat AId and its file: the bin of a row. When it
     /// is the open one the conversation starts again empty.</summary>
@@ -640,9 +647,9 @@ type
     /// <c>OnChatTitleChanged</c> says when. Writing it renames the open chat,
     /// as <c>/rename</c> and a click on the title line do, file included; an
     /// empty name changes nothing.
-    /// With a remote engine it is the title the page reports, and writing it
-    /// asks the page to rename the chat, so the panel must have been
-    /// loaded.</summary>
+    /// With a remote engine it is the title the server reports, through the
+    /// page or a chat method, and writing it renames the chat on the
+    /// server.</summary>
     property ChatTitle: string read GetChatTitle write SetChatTitle;
     /// <summary>The models the panel lets the user switch between
     /// (<c>Settings.Models</c>, or the one implicit model of
@@ -673,7 +680,9 @@ type
     /// <summary>Copies the last answer to the clipboard: its copy button.</summary>
     procedure CopyLastAnswer;
     /// <summary>Attaches a file to the conversation, like the clip; False with
-    /// the reason in AError when it is refused (type, size, attachments off).</summary>
+    /// the reason in AError when it is refused (type, size, attachments off).
+    /// With a remote engine the file goes to the server, whose
+    /// <c>Attachments</c> decide.</summary>
     function AttachFile(const AFileName: string; out AError: string): Boolean;
     /// <summary>Hides the chat, in its own window or in the container, with
     /// <c>OnBeforeHideHelp</c> and <c>OnAfterHideHelp</c> around; nothing
@@ -980,7 +989,11 @@ type
     /// first, and the handler may reorder, drop, add or replace them - or
     /// fill them from a retriever of its own. <c>AIndex</c> is the index, to
     /// search again. <b>It runs on a worker thread</b>, like
-    /// <c>OnBuildSystemPrompt</c>; assign it before <c>Active</c>. How the
+    /// <c>OnBuildSystemPrompt</c>; assign it before <c>Active</c>. A handler
+    /// that depends on the provider or the model in use reads
+    /// <c>RunSettings</c>, not <c>Settings</c>: <c>Settings.Provider</c> is
+    /// the configured one, also while a model the user picked in the panel
+    /// answers. How the
     /// index itself ranks is <c>Settings.SearchRanking</c>. See
     /// <see cref="THelpChatSearchDocsEvent" />.</summary>
     property OnSearchDocs: THelpChatSearchDocsEvent read FOnSearchDocs
@@ -1070,7 +1083,6 @@ uses
   FMX.HelpChatAI.Skills,       // registers the FireMonkey screen: Settings.Skills is enough
   HelpChatAI.Panel,            // the page contract: it decides the default name
   HelpChatAI.Server,
-  HelpChatAI.Transport.Remote,
   System.Generics.Collections;
 
 // Help properties live on TStyledControl (TControl has none).
@@ -3169,9 +3181,13 @@ begin
   // the server says by itself (the language changed).
   if FActive and (ACommand = 'close') then
     Close
-  else if ACommand = HELPCHAT_UI_LANGUAGE then
+  // With a remote engine the page says what it switched to (the transport
+  // read the language on the way).
+  else if (ACommand = HELPCHAT_UI_LANGUAGE) or
+          ACommand.StartsWith(HELPCHAT_UI_LANGUAGE + HELPCHAT_UI_ARG_SEPARATOR) then
     LanguageChanged
-  else if ACommand = HELPCHAT_UI_MODEL then
+  else if (ACommand = HELPCHAT_UI_MODEL) or
+          ACommand.StartsWith(HELPCHAT_UI_MODEL + HELPCHAT_UI_ARG_SEPARATOR) then
     ModelChanged
   else if ACommand = HELPCHAT_UI_RELOAD then
     ReloadPanel
@@ -3515,11 +3531,37 @@ begin
   end;
 end;
 
+/// <summary>The transport of a remote engine; nil for any other.</summary>
+function RemoteTransportOf(const ATransport: IHelpChatTransport): THelpChatRemoteTransport;
+begin
+  Result := nil;
+  if Assigned(ATransport) and ((ATransport as TObject) is THelpChatRemoteTransport) then
+    Result := THelpChatRemoteTransport(ATransport as TObject);
+end;
+
+function TFmxHelpChatAI.ActiveRemote: THelpChatRemoteTransport;
+begin
+  if FActive then
+    Result := RemoteTransportOf(FTransport)
+  else
+    Result := nil;
+end;
+
 function TFmxHelpChatAI.ExplainCommand(const ACommand: THelpChatCommand; const AArgs: string): string;
 var
   LRequest: THelpChatCommandRequest;
 begin
   Result := '';
+  if (ActiveRemote <> nil) then
+  begin
+    // The session runs it, on the screen it was told last: told now.
+    try
+      FTransport.SetContext(BuildContext);
+    except
+      // A server that cannot be reached answers nothing below either.
+    end;
+    Exit(ActiveRemote.ExplainCommand(ACommand, AArgs));
+  end;
   if not Assigned(FEngine) or not FEngine.Active then
     Exit;
   LRequest := Default(THelpChatCommandRequest);
@@ -3554,15 +3596,30 @@ begin
 end;
 
 function TFmxHelpChatAI.Chats: TArray<THelpChatChatInfo>;
+var
+  LTitle: string;
 begin
+  Result := nil;
   if ChatsLocal then
     Result := FEngine.ChatList
-  else
-    Result := nil;
+  else if (ActiveRemote <> nil) and ActiveRemote.Chats(Result, LTitle) then
+    ChatTitleChanged(LTitle);
 end;
 
 function TFmxHelpChatAI.OpenChat(const AId: string): Boolean;
+var
+  LTitle: string;
 begin
+  if (ActiveRemote <> nil) then
+  begin
+    // The history is the server's; the page loads the conversation again.
+    Result := ActiveRemote.OpenChat(AId, LTitle);
+    if Result and Assigned(FView) then
+      FView.RunScript('window.hcRefresh && window.hcRefresh();');
+    if Result then
+      ChatTitleChanged(LTitle);
+    Exit;
+  end;
   Result := ChatsLocal and FEngine.OpenChat(AId);
   // The page loads the conversation again, and with it the title.
   if Result and Assigned(FView) then
@@ -3572,7 +3629,18 @@ begin
 end;
 
 function TFmxHelpChatAI.DeleteChat(const AId: string): Boolean;
+var
+  LTitle: string;
 begin
+  if (ActiveRemote <> nil) then
+  begin
+    Result := ActiveRemote.DeleteChat(AId, LTitle);
+    if Result and Assigned(FView) then
+      FView.RunScript('window.hcRefresh && window.hcRefresh();');
+    if Result then
+      ChatTitleChanged(LTitle);
+    Exit;
+  end;
   Result := ChatsLocal and FEngine.DeleteChat(AId);
   if Result and Assigned(FView) then
     FView.RunScript('window.hcRefresh && window.hcRefresh();');
@@ -3581,19 +3649,32 @@ begin
 end;
 
 function TFmxHelpChatAI.PinChat(const AId: string; const APinned: Boolean): Boolean;
+var
+  LTitle: string;
 begin
-  Result := ChatsLocal and FEngine.PinChat(AId, APinned);
+  if (ActiveRemote <> nil) then
+    Result := ActiveRemote.PinChat(AId, APinned, LTitle)
+  else
+    Result := ChatsLocal and FEngine.PinChat(AId, APinned);
   if Result and Assigned(FView) then
     FView.RunScript('window.hcRefreshChats && window.hcRefreshChats();');
 end;
 
 function TFmxHelpChatAI.RenameChat(const AName: string): Boolean;
+var
+  LTitle: string;
 begin
-  Result := ChatsLocal and FEngine.RenameChat(AName);
+  if (ActiveRemote <> nil) then
+    Result := ActiveRemote.RenameChat(AName, LTitle)
+  else
+  begin
+    Result := ChatsLocal and FEngine.RenameChat(AName);
+    LTitle := GetChatTitle;
+  end;
   if Result and Assigned(FView) then
     FView.RunScript('window.hcRefreshChats && window.hcRefreshChats();');
   if Result then
-    ChatTitleChanged(GetChatTitle);
+    ChatTitleChanged(LTitle);
 end;
 
 function TFmxHelpChatAI.GetChatTitle: string;
@@ -3608,31 +3689,18 @@ begin
 end;
 
 procedure TFmxHelpChatAI.SetChatTitle(const Value: string);
-var
-  LJson: TJSONString;
 begin
-  if Value.Trim = '' then
-    Exit;
-  if ChatsLocal then
-    RenameChat(Value)
-  else if FActive and FSettings.Remote.IsConfigured and Assigned(FView) and
-    FView.PageReady then
-  begin
-    // The page asks the server, and reports the new title as it does
-    // after a click on the title line.
-    LJson := TJSONString.Create(Value.Trim);
-    try
-      FView.RunScript(Format('window.hcRenameChat && window.hcRenameChat(%s);',
-        [LJson.ToJSON]));
-    finally
-      LJson.Free;
-    end;
-  end;
+  // Local or on the server, with the panel open or not.
+  if Value.Trim <> '' then
+    RenameChat(Value.Trim);
 end;
 
 function TFmxHelpChatAI.Models: TArray<THelpChatModelInfo>;
 begin
-  if Assigned(FEngine) then
+  // A remote engine: what the server offers this session, asked now.
+  if Assigned(RemoteTransportOf(FTransport)) then
+    Result := RemoteTransportOf(FTransport).Models
+  else if Assigned(FEngine) then
     Result := FEngine.Models
   else
     Result := RunSettings.ResolveModels;
@@ -3640,6 +3708,17 @@ end;
 
 function TFmxHelpChatAI.SelectModel(const AName: string): Boolean;
 begin
+  // A remote engine: the choice of this session, which the server keeps
+  // for the user.
+  if Assigned(RemoteTransportOf(FTransport)) then
+  begin
+    Result := RemoteTransportOf(FTransport).SelectModel(AName);
+    if Result and Assigned(FView) then
+      FView.RunScript('window.hcRefreshAssistants && window.hcRefreshAssistants();');
+    if Result then
+      ModelChanged;
+    Exit;
+  end;
   // Remote is asked of the component's own settings on purpose: where the
   // engine lives is read from the configuration and never changes at run
   // time, unlike what RunSettings is for.
@@ -3660,12 +3739,26 @@ end;
 
 function TFmxHelpChatAI.ActiveLanguage: THelpChatLanguage;
 begin
+  // A remote engine: the language the server renders the page of this
+  // session in, once a session told it.
+  if Assigned(RemoteTransportOf(FTransport)) and (RemoteTransportOf(FTransport).Language <> hclAuto) then
+    Exit(RemoteTransportOf(FTransport).Language);
   // The engine's: the language the user picks in the panel is written there.
   Result := RunSettings.ResolveLanguage;
 end;
 
 function TFmxHelpChatAI.SelectLanguage(const ALanguage: THelpChatLanguage): Boolean;
 begin
+  if Assigned(RemoteTransportOf(FTransport)) then
+  begin
+    Result := RemoteTransportOf(FTransport).SelectLanguage(ALanguage);
+    if not Result then
+      Exit;
+    LanguageChanged;
+    if Assigned(FView) and FView.PageReady then
+      FView.RunScript('window.location.reload();');
+    Exit;
+  end;
   Result := Assigned(FEngine) and FEngine.Active and not FSettings.Remote.IsConfigured and
     FEngine.SelectLanguage(ALanguage);
   if not Result then
@@ -3686,7 +3779,7 @@ procedure TFmxHelpChatAI.LanguageChanged;
 begin
   if not FActive then
     Exit;
-  HelpChatDefaultLanguage := RunSettings.ResolveLanguage;
+  HelpChatDefaultLanguage := ActiveLanguage;
   if Assigned(FBubble) then
     FBubble.Hint := HelpChatMsg(hcmUiHelp, ActiveLanguage) + ' (F1)';
   // The caption of the own window, and the name the next page load carries.
@@ -3714,6 +3807,14 @@ var
 begin
   Result := False;
   AError := '';
+  if (ActiveRemote <> nil) then
+  begin
+    // The conversation is the server's, and so is Attachments.Enabled.
+    Result := ActiveRemote.AttachFile(AFileName, AError);
+    if Result and Assigned(FView) then
+      FView.RunScript('window.hcRefreshAttachments && window.hcRefreshAttachments();');
+    Exit;
+  end;
   if not Assigned(FEngine) or not FEngine.Active or FSettings.Remote.IsConfigured then
     Exit;
   if not RunSettings.Attachments.Enabled then

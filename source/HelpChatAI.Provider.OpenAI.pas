@@ -1531,21 +1531,23 @@ begin
   // every question is the system prompt, now, the screen and the excerpts go
   // with the question - the automatic prompt cache of the service then reads
   // the system prompt and the conversation again at the next question.
-  LSystem := BuildStablePrompt(AContext, Settings);
-  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever);
   LMaxRounds := Settings.OpenAI.ResolveMaxToolRounds;
-  LTools := '';
-  if OffersActions(LMaxRounds) then
+  // The broker speaks the Anthropic shape; this API wants its own, and the
+  // Responses API another one still. Decided first: with search_manual the
+  // question carries titles, not excerpts.
+  LTools := PrepareTools(AContext, LMaxRounds);
+  LSystem := BuildStablePrompt(AContext, Settings);
+  if LTools <> '' then
   begin
-    // The broker speaks the Anthropic shape; this API wants its own, and
-    // the Responses API another one still.
     if Settings.OpenAI.UsesResponses then
-      LTools := BuildResponsesToolsJson(Actions.ToolsJson)
+      LTools := BuildResponsesToolsJson(LTools)
     else
-      LTools := BuildToolsJson(Actions.ToolsJson);
+      LTools := BuildToolsJson(LTools);
     if LTools <> '' then
-      LSystem := LSystem + sLineBreak + sLineBreak + HELPCHAT_MODEL_ACTIONS_RULE;
+      LSystem := LSystem + sLineBreak + sLineBreak + ToolsRule;
   end;
+  LQuestionContext := BuildQuestionContext(AHistory, AContext, Settings, Retriever,
+    Length(Attachments) > 0, ManualTool);
   CheckCancelled(ACancel);
   // OpenAI itself: the API where a reasoning model keeps its reasoning while
   // it acts. Chat Completions refuses the two together for the GPT-6 family.

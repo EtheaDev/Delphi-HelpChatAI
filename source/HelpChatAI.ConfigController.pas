@@ -576,7 +576,7 @@ type
   end;
 
 const
-  CATALOGUE_ITEMS: array[0..89] of TCatalogueItem = (
+  CATALOGUE_ITEMS: array[0..92] of TCatalogueItem = (
     (Path: 'AssistantName'; Caption: 'Name of the assistant'; Kind: cvkText;
       Pages: [ccpAppearance, ccpPrompt]; Hint: 'What the panel calls it and how the prompt opens; prevails over the property of the component'),
     (Path: 'Greeting'; Caption: 'Greeting'; Kind: cvkMemo;
@@ -603,6 +603,12 @@ const
       Pages: [ccpPrompt]; Hint: 'What Expertise (%s) becomes in the prompt; empty = the librarys'),
     (Path: 'ExpertiseRule'; Caption: 'Rule of the expertise'; Kind: cvkMemo;
       Pages: [ccpPrompt]; Hint: 'Added after the rules when there is an Expertise; empty = the librarys'),
+    (Path: 'AttachmentsRule'; Caption: 'Attached documents'; Kind: cvkMemo;
+      Pages: [ccpPrompt]; Hint: 'Goes with the question while the conversation has attached documents; empty = the librarys'),
+    (Path: 'GroundingMode'; Caption: 'Text of the manual'; Kind: cvkChoice;
+      Pages: [ccpSettings, ccpPrompt]; Hint: 'always: the excerpts go with every question; onDemand: the question carries the titles of the pages found and the model reads them with the tool search_manual - cheaper for commands, dearer and slower for questions about the manual'),
+    (Path: 'ManualToolRule'; Caption: 'Reading the manual'; Kind: cvkMemo;
+      Pages: [ccpPrompt]; Hint: 'With GroundingMode onDemand, after the rule of the actions: when to call search_manual; empty = the librarys'),
     (Path: 'Provider'; Caption: 'Provider'; Kind: cvkChoice;
       Pages: [ccpSettings]; Hint: 'stub, docsearch, claude, openai, gemini or one of yours'),
     (Path: 'SelectedModel'; Caption: 'Model in use at start'; Kind: cvkChoice;
@@ -768,17 +774,19 @@ const
   /// the expertise, the instructions, the language of the reply, the
   /// language of the manual, then the excerpts the grounding of each
   /// provider decides. A setting not listed goes after them.</summary>
-  PROMPT_ORDER: array[0..22] of string = ('AssistantName', 'IdentityRule', 'Expertise',
+  PROMPT_ORDER: array[0..25] of string = ('AssistantName', 'IdentityRule', 'Expertise',
     'ExpertiseIntro', 'SystemPrompt', 'ExpertiseRule', 'Instructions', 'Language',
     'LanguageRule', 'DocLanguage', 'DocLanguageRule', 'TranslateSearch', 'SearchTermsPrompt',
     'NowRule',
     'Claude.GroundingMaxPages', 'Claude.GroundingMaxChars', 'Claude.GroundingExcerptWindow',
     'OpenAI.GroundingMaxPages', 'OpenAI.GroundingMaxChars', 'OpenAI.GroundingExcerptWindow',
-    'Gemini.GroundingMaxPages', 'Gemini.GroundingMaxChars', 'Gemini.GroundingExcerptWindow');
+    'Gemini.GroundingMaxPages', 'Gemini.GroundingMaxChars', 'Gemini.GroundingExcerptWindow',
+    'GroundingMode', 'ManualToolRule', 'AttachmentsRule');
   /// <summary>The texts of the prompt whose default is a constant of the
   /// library: a file or a form that does not name them follows it.</summary>
-  PROMPT_TEXTS: array[0..7] of string = ('SystemPrompt', 'IdentityRule', 'NowRule',
-    'LanguageRule', 'DocLanguageRule', 'ExpertiseIntro', 'ExpertiseRule', 'SearchTermsPrompt');
+  PROMPT_TEXTS: array[0..9] of string = ('SystemPrompt', 'IdentityRule', 'NowRule',
+    'LanguageRule', 'DocLanguageRule', 'ExpertiseIntro', 'ExpertiseRule', 'SearchTermsPrompt',
+    'AttachmentsRule', 'ManualToolRule');
 
 { THelpChatConfigFile }
 
@@ -1654,7 +1662,9 @@ begin
       else if SameText(APath, 'LogLevel') then
         Result := ['none', 'info', 'detail', 'debug']
       else if SameText(APath, 'ShowContext') or SameText(APath, 'ShowChatTitle') then
-        Result := ['hide', 'top', 'bottom'];
+        Result := ['hide', 'top', 'bottom']
+      else if SameText(APath, 'GroundingMode') then
+        Result := ['always', 'onDemand'];
     cvkSet:
       if SameText(APath, 'Skills') then
         Result := HelpChatSkillNames
@@ -1989,6 +1999,15 @@ begin
       LText := HELPCHAT_MODEL_DEF_EXPERTISE_RULE;
     FFragments.Add('expertiserule', LText);
   end;
+  // Shown as if a document were attached when the assistant takes them: it
+  // is what goes with the question then.
+  if ASettings.Attachments.Enabled then
+    FFragments.Add('attachmentsrule', THelpChatProviderBase.AttachmentsRuleOf(ASettings));
+  if ASettings.GroundingMode = hgmOnDemand then
+  begin
+    FFragments.Add('manualtoolrule', THelpChatProviderBase.ManualToolRuleOf(ASettings));
+    FFragments.Add('groundingmode', THelpChatProviderBase.ManualToolRuleOf(ASettings));
+  end;
   FFragments.Add('instructions', Trim(ASettings.Instructions));
   LText := ASettings.ResolveLanguageRule(LLang);
   FFragments.Add('languagerule', LText);
@@ -2000,6 +2019,9 @@ begin
   // provider in use decides.
   LExcerpts := '';
   LStart := APrompt.IndexOf(HelpChatMsg(hcmRelevantDocs, LLang));
+  // Read on demand, the question carries the titles of the pages instead.
+  if LStart < 0 then
+    LStart := APrompt.IndexOf(HelpChatMsg(hcmManualPages, LLang));
   if LStart >= 0 then
     LExcerpts := APrompt.Substring(LStart);
   for LSection in MODEL_SECTIONS do
@@ -2181,6 +2203,10 @@ var
   LSettings: THelpChatSettings;
   LHistory: TArray<THelpChatMessage>;
   LContext: THelpChatContext;
+  LClass: THelpChatProviderClass;
+  LRetriever: IHelpChatRetriever;
+  LActions: string;
+  LManual: Boolean;
 begin
   try
     LSettings := LayeredSettings;
@@ -2189,6 +2215,10 @@ begin
       Exit(E.Message);
   end;
   try
+    // The model the engine would start with, as the engine applies it: its
+    // provider decides how the prompt is sent, its section the grounding.
+    if LSettings.Models.Count > 0 then
+      LSettings.ApplyModel(LSettings.ActiveModelName);
     SetLength(LHistory, 1);
     LHistory[0] := Default(THelpChatMessage);
     LHistory[0].Role := hcrUser;
@@ -2196,12 +2226,36 @@ begin
     LContext := Default(THelpChatContext);
     LContext.ScreenLabel := 'Customers';
     LContext.ScreenType := 'TCustomersForm';
-    Result := THelpChatProviderBase.BuildSystemPrompt(LHistory, LContext, LSettings,
-      TSampleRetriever.Create);
-    FillFragments(LSettings, Result);
-    Result := Result + sLineBreak + sLineBreak +
-      '(When the application registers actions, the rule about them follows here: ' +
+    LRetriever := TSampleRetriever.Create;
+    LActions := '(When the application registers actions, the rule about them follows here: ' +
       'it is not customizable.)';
+    // Composed as /prompt shows it: a provider that splits the prompt sends
+    // the part that stays the same - kept in the cache of its service - as
+    // its system prompt, and now, the screen and the excerpts with the
+    // question; the actions rule closes the first part.
+    LClass := THelpChatProviderRegistry.FindProviderClass(LSettings.Provider);
+    // The providers that split the prompt are the ones that declare tools:
+    // with GroundingMode onDemand the question carries titles, and the rule
+    // of search_manual follows the one of the actions.
+    LManual := Assigned(LClass) and LClass.SplitsPrompt and
+      THelpChatProviderBase.OffersManualTool(LSettings, LRetriever, nil,
+        LSettings.ActiveModel.ResolveMaxToolRounds);
+    if LManual then
+      LActions := LActions + sLineBreak + sLineBreak +
+        THelpChatProviderBase.ManualToolRuleOf(LSettings);
+    if Assigned(LClass) and LClass.SplitsPrompt then
+      Result := '=== ' + HelpChatMsg(hcmCmdPromptStable, hclEnglish) + ' ===' + sLineBreak +
+        THelpChatProviderBase.BuildStablePrompt(LContext, LSettings) +
+        sLineBreak + sLineBreak + LActions + sLineBreak + sLineBreak +
+        '=== ' + HelpChatMsg(hcmCmdPromptContext, hclEnglish) + ' ===' + sLineBreak +
+        THelpChatProviderBase.BuildQuestionContext(LHistory, LContext, LSettings, LRetriever,
+          LSettings.Attachments.Enabled, LManual)
+    else
+      Result := '=== ' + HelpChatMsg(hcmCmdPromptWhole, hclEnglish) + ' ===' + sLineBreak +
+        THelpChatProviderBase.BuildSystemPrompt(LHistory, LContext, LSettings, LRetriever,
+          LSettings.Attachments.Enabled) +
+        sLineBreak + sLineBreak + LActions;
+    FillFragments(LSettings, Result);
   finally
     LSettings.Free;
   end;

@@ -98,6 +98,7 @@ type
     FOllamaBaseUrl: string;
     FNoCache: Boolean;
     FKeepConversation: Boolean;
+    FGrounding: string;
     FUsageLock: TObject;
     FUsage: TBenchResult;     // the token counts of the question being asked
     FTargets: TList<TBenchTarget>;
@@ -177,6 +178,9 @@ type
     /// never cleared - what a user does, and what the prompt cache reads
     /// back from the second question on.</summary>
     property KeepConversation: Boolean read FKeepConversation write FKeepConversation;
+    /// <summary>GroundingMode of every target (--grounding=always|onDemand);
+    /// empty = the library's default.</summary>
+    property Grounding: string read FGrounding write FGrounding;
   end;
 
 /// <summary>Walks up from the executable to the folder holding "CRM Demo".</summary>
@@ -1017,6 +1021,8 @@ begin
     LModel.ResponseTimeoutMs := ATarget.ResponseTimeoutMs;
     if FNoCache then
       Result.Claude.PromptCaching := False;
+    if FGrounding <> '' then
+      Result.GroundingMode := HelpChatConfigToGroundingMode(FGrounding, Result.GroundingMode);
     // The library opens the prompt with the name and now, and composes the
     // field with the rule that governs it.
     if ATarget.Variant >= 1 then
@@ -1486,11 +1492,14 @@ begin
   try
     LSb.AppendLine('# HelpChatAI provider benchmark');
     LSb.AppendLine;
-    LSb.AppendFormat('Run on %s. Grounding: `CRM Demo\Help\help-index.json`, %d pages x %d chars; ' +
+    LSb.AppendFormat('Run on %s. Grounding: `CRM Demo\Help\help-index.json`, %d pages x %d chars, ' +
+      'GroundingMode **%s**; ' +
       'two actions registered (`open_screen`, `create_lead`, the second confirmed with Yes); ' +
       '%s; language rule English.',
       [FormatDateTime('yyyy-mm-dd hh:nn', Now), HELPCHAT_MODEL_DEF_GROUNDING,
        HELPCHAT_MODEL_DEF_GROUNDING_CHARS,
+       HelpChatGroundingModeToConfig(HelpChatConfigToGroundingMode(FGrounding,
+         HELPCHAT_DEF_GROUNDING_MODE)),
        IfThen(FKeepConversation, '**the questions of a target in one conversation**, the history ' +
          'never cleared (`--suite=conversation`)', 'a new conversation per question')]);
     LSb.AppendLine.AppendLine;

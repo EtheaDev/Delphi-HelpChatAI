@@ -323,16 +323,38 @@ type
     /// answers these, never the server.</summary>
     function HandleUiCommand(const ASession: THelpChatServerSession;
       const ACommand: string): Boolean; override;
-    /// <summary>The engine is shared by every session: no client may switch
-    /// its model for everybody. The list is still served, read-only
-    /// (<c>GET /api/assistants</c>, a path that kept its name of before 1.7),
-    /// and <c>POST /api/assistant/select</c> answers 403.</summary>
+    /// <summary>True: the engine is shared by the users of its profile, so
+    /// a model or a language picked in a panel is the choice of that
+    /// session - and of its user, remembered (<see cref="SessionChoiceChanged" />).</summary>
+    function ChoosesPerSession: Boolean; override;
+    /// <summary>Writes the model and the language a session picked for its
+    /// user: next to the conversation file (<c>.state</c>) when the storage
+    /// is on disk, through <c>StorageProvider</c> when it takes
+    /// <c>hskState</c> (the key is the conversation key of the user).
+    /// Nothing for an anonymous session, nor without persistence. Never
+    /// raises: a failure is logged.</summary>
+    procedure SessionChoiceChanged(const ASession: THelpChatServerSession); override;
+    /// <summary>The storage of the choices of the users; nil when nothing
+    /// is kept.</summary>
+    function ChoiceStorage: IHelpChatStorage;
+    /// <summary>Gives a new session the choice its user made last. Never
+    /// raises.</summary>
+    procedure LoadSessionChoice(const ASession: THelpChatServerSession);
+    /// <summary>When the engine offers more than one model: the choice is
+    /// the session's.</summary>
     function CanSelectModel(const AEngine: THelpChatEngine): Boolean; override;
-    /// <summary>False, for the same reason: the language is a setting of the
-    /// one engine, and the page of every session is rendered in it.</summary>
+    /// <summary>When the engine offers more than one language: the choice is
+    /// the session's, and its page is rendered in it.</summary>
     function CanSelectLanguage(const AEngine: THelpChatEngine): Boolean; override;
     /// <summary><see cref="ClientActions" />.</summary>
     function AcceptsClientActions: Boolean; override;
+    /// <summary>The client of the session prints, when it said so.</summary>
+    function HasPdfHost(const ASession: THelpChatServerSession): Boolean; override;
+    /// <summary>Builds the document and keeps it in the session: the page
+    /// then tells the host channel, and the transport of the client takes it
+    /// (<c>GET /api/pdf/pending</c>).</summary>
+    function HandlePdfRequest(const ASession: THelpChatServerSession;
+      const AKind, AId: string): Boolean; override;
     /// <summary>The chats the server keeps for the user of the session.</summary>
     function ChatsFor(const ASession: THelpChatServerSession): THelpChatChats; override;
     /// <summary>A sentence that says nothing about this machine: what an
@@ -444,6 +466,7 @@ uses
   System.JSON,
   System.DateUtils,
   System.Hash,
+  HelpChatAI.Html,
   HelpChatAI.Messages,
   HelpChatAI.Log,
   HelpChatAI.Store;
@@ -1047,6 +1070,10 @@ begin
       LSession := THelpChatServerSession.Create(LId, LToken, LUserId, LKey);
     // Where this client listens for what its page asks of it.
     LSession.SetUiEndpoint(FormField(LBody, 'uiBase'), FormField(LBody, 'uiToken'));
+    // A client that prints takes the document through its host channel: the
+    // page is what tells it, so without one nobody would.
+    LSession.SetClientPrints((FormField(LBody, HELPCHAT_SESSION_FIELD_PDF) = '1') and
+      (FormField(LBody, 'uiBase') <> ''));
     LSession.SetThemeCss(FormField(LBody, 'themeCss'));
     LSession.SetAssistant(FormField(LBody, 'assistantName'),
       FormField(LBody, 'assistantIcon'));
@@ -1054,6 +1081,8 @@ begin
     // the built-in one, as with POST /api/template.
     if THelpChatPanel.TemplateError(FormField(LBody, 'panelTemplate')) = '' then
       LSession.SetPanelTemplate(FormField(LBody, 'panelTemplate'));
+    // The model and the language this user picked last time.
+    LoadSessionChoice(LSession);
     FSessions.Add(LToken, LSession);
   finally
     FLock.Leave;
@@ -1065,9 +1094,9 @@ begin
     LRoot.AddPair('token', LToken);
     LRoot.AddPair('pollMs', TJSONNumber.Create(PollIntervalMs));
     LRoot.AddPair('maxPolls', TJSONNumber.Create(MaxPolls));
-    // The language of the engine of this session: it is the one its page
-    // will be rendered in, whatever the client is configured with.
-    LRoot.AddPair('lang', HelpChatLanguageCode(LEngine.Settings.Language));
+    // The language its page will be rendered in, whatever the client is
+    // configured with: the one its user picked last, else the engine's.
+    LRoot.AddPair('lang', HelpChatLanguageCode(SessionLanguage(LSession, LEngine)));
     // The profile the server answers with: empty when the one asked for is
     // not among its own, and the default assistant answers.
     LRoot.AddPair('profile', LProfileUsed);
@@ -1157,16 +1186,114 @@ begin
   Result := FClientActions;
 end;
 
+function THelpChatRemoteServer.HasPdfHost(const ASession: THelpChatServerSession): Boolean;
+begin
+  Result := ASession.ClientPrints;
+end;
+
+function THelpChatRemoteServer.HandlePdfRequest(const ASession: THelpChatServerSession;
+  const AKind, AId: string): Boolean;
+var
+  LDoc: THelpChatPrintableDoc;
+begin
+  Result := BuildPdfDoc(ASession, AKind, AId, LDoc);
+  if Result then
+    ASession.SetPendingPdf(LDoc);
+end;
+
 function THelpChatRemoteServer.CanSelectModel(const AEngine: THelpChatEngine): Boolean;
 begin
-  Result := False;
+  Result := AEngine.CanSelectModel;
 end;
 
 function THelpChatRemoteServer.CanSelectLanguage(const AEngine: THelpChatEngine): Boolean;
 begin
-  // The language lives in the settings of an engine every session of its
-  // profile shares: a user switching it would switch it for everybody.
-  Result := False;
+  Result := AEngine.CanSelectLanguage;
+end;
+
+function THelpChatRemoteServer.ChoosesPerSession: Boolean;
+begin
+  Result := True;
+end;
+
+function THelpChatRemoteServer.ChoiceStorage: IHelpChatStorage;
+begin
+  if Assigned(FStorageProvider) and FStorageProvider.Handles(hskState) then
+    Exit(FStorageProvider);
+  if FStorage <> hssDisk then
+    Exit(nil);
+  Result := THelpChatFileStorage.Create(
+    function(const AKind: THelpChatStorageKind; const AProfile, AKey: string): string
+    begin
+      // Not .json: nothing that reads the conversations of the folder may
+      // take it for one.
+      Result := TPath.ChangeExtension(ConversationFile(AProfile, AKey), '.state');
+    end, [hskState]);
+end;
+
+procedure THelpChatRemoteServer.SessionChoiceChanged(const ASession: THelpChatServerSession);
+var
+  LStorage: IHelpChatStorage;
+  LRoot: TJSONObject;
+  LLanguage: THelpChatLanguage;
+begin
+  // An anonymous conversation is nobody's to come back to.
+  if ASession.ConversationKey = HELPCHAT_KEY_SESSION_PREFIX + ASession.Id then
+    Exit;
+  try
+    LStorage := ChoiceStorage;
+    if not Assigned(LStorage) then
+      Exit;
+    LRoot := TJSONObject.Create;
+    try
+      if ASession.GetModelName <> '' then
+        LRoot.AddPair('Model', ASession.GetModelName);
+      LLanguage := ASession.GetLanguage;
+      if LLanguage <> hclAuto then
+        LRoot.AddPair('Language', HelpChatLanguageCode(LLanguage));
+      LStorage.Write(hskState, ASession.Profile, ASession.ConversationKey, LRoot.ToJSON);
+    finally
+      LRoot.Free;
+    end;
+  except
+    on E: Exception do
+      Log('The choice of session %s was not saved: %s: %s',
+        [ASession.Id, E.ClassName, E.Message]);
+  end;
+end;
+
+procedure THelpChatRemoteServer.LoadSessionChoice(const ASession: THelpChatServerSession);
+var
+  LStorage: IHelpChatStorage;
+  LText: string;
+  LValue: TJSONValue;
+  LLanguage: THelpChatLanguage;
+begin
+  if ASession.ConversationKey = HELPCHAT_KEY_SESSION_PREFIX + ASession.Id then
+    Exit;
+  try
+    LStorage := ChoiceStorage;
+    if not Assigned(LStorage) or
+       not LStorage.Read(hskState, ASession.Profile, ASession.ConversationKey, LText) then
+      Exit;
+    LValue := TJSONObject.ParseJSONValue(LText);
+    try
+      if not (LValue is TJSONObject) then
+        Exit;
+      // Checked when read: a model or a language the engine no longer offers
+      // is the engine's again (SessionModel, SessionLanguage).
+      ASession.SetModelName(TJSONObject(LValue).GetValue<string>('Model', ''));
+      if HelpChatLanguageFromCode(TJSONObject(LValue).GetValue<string>('Language', ''),
+           LLanguage) then
+        ASession.SetLanguage(LLanguage);
+    finally
+      LValue.Free;
+    end;
+  except
+    on E: Exception do
+      Log('The choice of session %s was not read: %s: %s',
+        [ASession.Id, E.ClassName, E.Message]);
+  end;
 end;
 
 function THelpChatRemoteServer.HandleUiCommand(const ASession: THelpChatServerSession;

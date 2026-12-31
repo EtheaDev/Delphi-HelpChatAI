@@ -534,6 +534,19 @@ begin
           [LName, string.Join(', ', HelpChatSkillNames)]));
 end;
 
+/// <summary>The manual read on demand needs a second request to read what
+/// search_manual returned: with one request the excerpts go with the
+/// question, as with GroundingMode always, and nobody would know why.</summary>
+procedure CheckGrounding(const ASettings: THelpChatSettings; var AIssues: THelpChatIssues);
+begin
+  if (ASettings.GroundingMode = hgmOnDemand) and
+     (ASettings.ActiveModel.GroundingMaxPages > 0) and
+     (ASettings.ActiveModel.ResolveMaxToolRounds <= 1) then
+    Add(AIssues, hikInfo, 'Prompt', 'GroundingMode is onDemand, but MaxToolRounds is 1: ' +
+      'there is no second request to read the manual in, so the excerpts go with every ' +
+      'question, as with GroundingMode always.');
+end;
+
 function HelpChatCheckSettings(const ASettings: THelpChatSettings): THelpChatIssues;
 var
   LProviderSpoke: Boolean;
@@ -571,6 +584,7 @@ begin
     LProviderSpoke := CheckProvider(ASettings, Result);
   CheckAssistants(ASettings, Result);
   CheckPromptTexts(ASettings, Result);
+  CheckGrounding(ASettings, Result);
   CheckSkills(ASettings, Result);
   CheckDocumentation(ASettings, LProviderSpoke, Result);
 end;

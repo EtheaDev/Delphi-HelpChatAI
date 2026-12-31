@@ -278,10 +278,27 @@ const
 
   /// <summary>POST /api/pdf: the page asks for a document to be saved as
   /// PDF. The engine builds it, the client prints it - only the client has a
-  /// browser engine and a place to put the file. 403 when PDF is off, 501
-  /// when no host in the server's process can print (a remote engine), 404
-  /// when there is nothing to print.</summary>
+  /// browser engine and a place to put the file. A local server hands it to
+  /// its host; a remote one keeps it in the session, and the page then tells
+  /// the host channel (<see cref="HELPCHAT_UI_PDF" />), whose transport takes
+  /// it with <see cref="HELPCHAT_API_PDF_PENDING" />. 403 when PDF is off,
+  /// 501 when nobody can print (a remote client that did not say
+  /// <see cref="HELPCHAT_SESSION_FIELD_PDF" />, or that has no host
+  /// channel), 404 when there is nothing to print.</summary>
   HELPCHAT_API_PDF = '/api/pdf';
+  /// <summary>GET /api/pdf/pending: the document the page of this session
+  /// asked for, as <c>THelpChatPrintableDoc.ToJson</c>, handed out once; 404
+  /// when there is none.</summary>
+  HELPCHAT_API_PDF_PENDING = '/api/pdf/pending';
+  /// <summary>The UI command the page sends to the host channel once a
+  /// remote server kept a document for its client: the remote transport
+  /// takes it and hands it to the component. It never reaches the
+  /// component as a command.</summary>
+  HELPCHAT_UI_PDF = 'pdf';
+  /// <summary>Field of <c>POST /session</c>: <c>1</c> when the client prints
+  /// the documents of its page (a remote transport with a host
+  /// channel).</summary>
+  HELPCHAT_SESSION_FIELD_PDF = 'pdf';
   /// <summary>What to print: answer, conversation or page.</summary>
   HELPCHAT_FIELD_PDF_KIND = 'kind';
   /// <summary>The message id, or the documentation page.</summary>

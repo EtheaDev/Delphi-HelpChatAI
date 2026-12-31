@@ -104,6 +104,8 @@ type
     [Test]
     procedure PromptPreview_IsWhatTheModelWouldRead;
     [Test]
+    procedure PromptPreview_OneTextForAProviderThatDoesNotSplit;
+    [Test]
     procedure AppearancePreview_IsThePanelWithASampleConversation;
   end;
 
@@ -853,7 +855,12 @@ begin
     // Now goes with the question (claude), next to the excerpts.
     Assert.AreEqual('NowRule', LEntries[13].Path);
     Assert.AreEqual('Claude.GroundingMaxPages', LEntries[14].Path);
-    Assert.AreEqual('Gemini.GroundingExcerptWindow', LEntries[High(LEntries)].Path);
+    Assert.AreEqual('Gemini.GroundingExcerptWindow', LEntries[High(LEntries) - 3].Path);
+    // How the text of the manual is read, and the rule of search_manual.
+    Assert.AreEqual('GroundingMode', LEntries[High(LEntries) - 2].Path);
+    Assert.AreEqual('ManualToolRule', LEntries[High(LEntries) - 1].Path);
+    // The rule of the attachments goes with the question, after the excerpts.
+    Assert.AreEqual('AttachmentsRule', LEntries[High(LEntries)].Path);
     // The other pages keep the order of the names.
     LEntries := THelpChatConfigController.EntriesOfPage(LController.Entries, ccpSettings);
     Assert.AreEqual('AllowedActions', LEntries[0].Path);
@@ -914,8 +921,16 @@ begin
     LController.SetValue('Instructions', ccsProfile, 'Be brief.');
     LPrompt := LController.PromptPreview;
     // The name of the profile in the file, the expertise of the component,
-    // the instructions not saved yet, a sample screen and excerpt.
-    Assert.StartsWith('Your name is Giulio.', LPrompt);
+    // the instructions not saved yet, a sample screen and excerpt. The model
+    // of the file is on claude, which splits the prompt: the cached part
+    // first, now, the screen and the excerpts after it, as /prompt shows.
+    Assert.StartsWith('=== Cached prompt ===' + sLineBreak + 'Your name is Giulio.', LPrompt);
+    Assert.IsTrue(LPrompt.IndexOf('not customizable') < LPrompt.IndexOf('=== Context ==='),
+      'the actions rule closes the cached part');
+    Assert.IsTrue(LPrompt.IndexOf(LController.PromptFragment('NowRule')) >
+      LPrompt.IndexOf('=== Context ==='), 'now is not in the cached part');
+    Assert.IsTrue(LPrompt.IndexOf('[Customers](Customers.md)') >
+      LPrompt.IndexOf('=== Context ==='), 'nor are the excerpts');
     Assert.Contains(LPrompt, 'Your field of expertise is order management.');
     Assert.Contains(LPrompt, 'Be brief.');
     Assert.Contains(LPrompt, 'Customers');
@@ -930,6 +945,25 @@ begin
     Assert.Contains(LPrompt, LController.PromptFragment('Language'));
     Assert.Contains(LController.PromptFragment('Claude.GroundingMaxPages'), '[Customers](Customers.md)');
     Assert.AreEqual('', LController.PromptFragment('DocLanguageRule'), 'no manual in another language');
+  finally
+    LController.Free;
+  end;
+end;
+
+procedure TConfigControllerTests.PromptPreview_OneTextForAProviderThatDoesNotSplit;
+var
+  LController: THelpChatConfigController;
+  LPrompt: string;
+begin
+  // No catalogue: the provider of the component, the stub, sends one text.
+  TFile.WriteAllText(FFile, '{"Profiles": {"Orders": {"AssistantName": "Giulio"}}}', TEncoding.UTF8);
+  LController := NewController('Orders');
+  try
+    LPrompt := LController.PromptPreview;
+    Assert.StartsWith('=== System prompt ===' + sLineBreak + 'Your name is Giulio.', LPrompt);
+    Assert.DoesNotContain(LPrompt, '=== Context ===');
+    Assert.IsTrue(LPrompt.IndexOf('[Customers](Customers.md)') < LPrompt.IndexOf('not customizable'),
+      'the actions rule at the end');
   finally
     LController.Free;
   end;

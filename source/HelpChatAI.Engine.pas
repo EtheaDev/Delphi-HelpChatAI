@@ -96,7 +96,8 @@ type
   /// <c>Start</c>; <c>Detach</c> (at <c>Stop</c>) lets go of it, and a
   /// search still running then gets the pages of the index alone. The index
   /// is kept alive as long as the retriever is.</summary>
-  THelpChatSearchRetriever = class(TInterfacedObject, IHelpChatRetriever)
+  THelpChatSearchRetriever = class(TInterfacedObject, IHelpChatRetriever,
+    IHelpChatVocabulary)
   strict private
     FIndex: THelpChatDocIndex;
     FKeep: IHelpChatRetriever;
@@ -115,6 +116,9 @@ type
     /// <summary>The pages of the index, as the handler leaves them. Calls of
     /// the handler are serialized; one that raises fails the search.</summary>
     function Search(const AQuery, AHint: string; const AMaxPages: Integer): TArray<THelpChatDocPage>;
+    /// <summary>The index's: what the handler does to a search does not
+    /// change what the manual contains.</summary>
+    function UnknownShare(const AText: string): Double;
     property Index: THelpChatDocIndex read FIndex;
   end;
 
@@ -223,9 +227,13 @@ type
     /// <c>AAssistantName</c> is the name the panel that asked shows (the
     /// server passes the one of its session): the model is told it is its
     /// name. Empty = <c>Settings.AssistantName</c>, else the localized default.
+    /// <c>AModelName</c> and <c>ALanguage</c> are the choice of a session of
+    /// a remote server (empty, <c>hclAuto</c> = the engine's): applied to the
+    /// snapshot of this reply alone.
     function Send(const AKey, AText: string; const AContext: THelpChatContext;
       const AActions: IHelpChatActionInvoker;
-      const AAssistantName: string = ''): THelpChatSendResult; overload;
+      const AAssistantName: string = ''; const AModelName: string = '';
+      const ALanguage: THelpChatLanguage = hclAuto): THelpChatSendResult; overload;
     /// <summary>Copy of the message AId, if it exists in this conversation.</summary>
     function TryGetMessage(const AId: string; out AMessage: THelpChatMessage): Boolean; overload;
     /// <summary>The same, in the conversation AKey (a server with many).</summary>
@@ -555,6 +563,11 @@ begin
   Result := FIndex.GetBaseUrl;
 end;
 
+function THelpChatSearchRetriever.UnknownShare(const AText: string): Double;
+begin
+  Result := FIndex.UnknownShare(AText);
+end;
+
 function THelpChatSearchRetriever.Search(const AQuery, AHint: string;
   const AMaxPages: Integer): TArray<THelpChatDocPage>;
 var
@@ -831,7 +844,8 @@ begin
 end;
 
 function THelpChatEngine.Send(const AKey, AText: string; const AContext: THelpChatContext;
-  const AActions: IHelpChatActionInvoker; const AAssistantName: string): THelpChatSendResult;
+  const AActions: IHelpChatActionInvoker; const AAssistantName, AModelName: string;
+  const ALanguage: THelpChatLanguage): THelpChatSendResult;
 var
   LActions: IHelpChatActionInvoker;
   LText, LAssistantId: string;
@@ -860,7 +874,7 @@ begin
   try
     FRunner.Submit(AKey, LAssistantId, '', AContext,
       FSettings.HistoryMaxMessages, FSettings, LActions,
-      FAttachments.ItemsOf(AKey), AAssistantName);
+      FAttachments.ItemsOf(AKey), AAssistantName, AModelName, ALanguage);
   except
     on E: Exception do
     begin
